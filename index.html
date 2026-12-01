@@ -293,7 +293,8 @@ const DEFAULTS = {
   kategoriPemasukan: ['Gaji', 'Bonus', 'Usaha / Sampingan', 'Hasil Investasi', 'Hadiah', 'Saldo Awal', 'Lainnya'],
   akun: ['Tunai', 'Rekening Bank', 'E-Wallet'],
   jenisInvestasi: ['Reksa Dana', 'Saham', 'Emas', 'Deposito', 'Obligasi / SBN', 'Kripto', 'Properti', 'Lainnya'],
-  targetPemasukan: 0
+  targetPemasukan: 0,
+  tanggalGajian: 1
 };
 const OPENING = 'Saldo Awal';              // tidak dihitung sebagai pemasukan bulanan
 const SAVE_CAT = 'Tabungan & Investasi';
@@ -350,6 +351,7 @@ function applyData(d) {
   S.tx = d.transaksi || []; S.budgets = d.anggaran || []; S.inv = d.investasi || []; S.goals = d.target || [];
   S.set = Object.assign({}, DEFAULTS, d.settings || {}); S.sheetUrl = d.sheetUrl || '';
   S.role = d.role || 'admin'; S.userName = d.userName || '';
+  if (!S.monthTouched) S.month = curPeriod();
   S.tx.forEach(t => { t.jumlah = Number(t.jumlah) || 0; t.tanggal = String(t.tanggal || '').slice(0, 10); });
 }
 const snapshot = () => ({ transaksi: S.tx, anggaran: S.budgets, investasi: S.inv, target: S.goals, settings: S.set, sheetUrl: S.sheetUrl });
@@ -491,7 +493,26 @@ async function connectWith(url, key, btn, err) {
 }
 
 /* ================= Perhitungan ================= */
-const inMonth = (t, m) => t.tanggal && t.tanggal.slice(0, 7) === m;
+/* Periode gajian: dengan tanggal gajian 28, periode "Desember" = 28 Nov s.d. 27 Des.
+   Tanggal gajian 1 = bulan kalender biasa. */
+const payday = () => Math.min(31, Math.max(1, parseInt(S.set.tanggalGajian, 10) || 1));
+function periodOf(ds) {
+  const m = ds.slice(0, 7), d = payday();
+  if (d <= 1) return m;
+  return +ds.slice(8, 10) >= Math.min(d, daysIn(m)) ? addMonth(m, 1) : m;
+}
+function periodRange(m) {
+  const d = payday();
+  if (d <= 1) return [m + '-01', m + '-' + pad(daysIn(m))];
+  const pm = addMonth(m, -1), end = new Date(m + '-' + pad(Math.min(d, daysIn(m))) + 'T00:00:00');
+  end.setDate(end.getDate() - 1);
+  return [pm + '-' + pad(Math.min(d, daysIn(pm))), ymd(end)];
+}
+const curPeriod = () => periodOf(today());
+const dayDiff = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 864e5);
+const periodDays = m => { const [a, b] = periodRange(m); return dayDiff(a, b) + 1; };
+const rangeLabel = m => { const f = x => { const d = new Date(x + 'T00:00:00'); return d.getDate() + ' ' + MON[d.getMonth()]; }; const [a, b] = periodRange(m); return f(a) + ' – ' + f(b); };
+const inMonth = (t, m) => t.tanggal && periodOf(t.tanggal) === m;
 const isIncome = t => t.jenis === 'Pemasukan';
 function totals(m) {
   let inc = 0, exp = 0;
@@ -505,11 +526,11 @@ function balances() {
   return o;
 }
 function invTotals() { let modal = 0, nilai = 0; S.inv.forEach(i => { modal += +i.modal || 0; nilai += +i.nilai || 0; }); return { modal, nilai, pl: nilai - modal, plp: modal ? (nilai - modal) / modal : 0 }; }
-function pace(m) { const c = thisMonth(); if (m === c) return new Date().getDate() / daysIn(m); return monthIdx(m) < monthIdx(c) ? 1 : null; }
+function pace(m) { const c = curPeriod(); if (m === c) return (dayDiff(periodRange(m)[0], today()) + 1) / periodDays(m); return monthIdx(m) < monthIdx(c) ? 1 : null; }
 function budgetMap() { const o = {}; S.budgets.forEach(b => { if (b.jumlah > 0) o[b.kategori] = +b.jumlah; }); return o; }
 function avgExpense(n) {
   // rata-rata pengeluaran n bulan terakhir yang punya data (tidak termasuk bulan berjalan jika ada bulan lain)
-  const c = thisMonth(); const vals = [];
+  const c = curPeriod(); const vals = [];
   for (let k = 1; k <= 12 && vals.length < n; k++) { const e = totals(addMonth(c, -k)).exp; if (e > 0) vals.push(e); }
   if (!vals.length) { const e = totals(c).exp; if (e > 0) vals.push(e); }
   return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
@@ -522,7 +543,7 @@ function render() {
   $$('.tabs button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === S.tab ? 'page' : 'false'));
   const fab = $('#fab');
   fab.setAttribute('aria-label', S.tab === 'inv' ? 'Tambah investasi' : S.tab === 'plan' ? 'Tambah target' : 'Catat transaksi');
-  const monthbar = MONTH_TABS.includes(S.tab) ? `<div class="monthbar"><button class="iconbtn" data-act="month" data-d="-1" aria-label="Bulan sebelumnya">${ic(I.prev)}</button><strong>${monthLabel(S.month)}</strong><button class="iconbtn" data-act="month" data-d="1" aria-label="Bulan berikutnya">${ic(I.next)}</button></div>` : '';
+  const monthbar = MONTH_TABS.includes(S.tab) ? `<div class="monthbar"><button class="iconbtn" data-act="month" data-d="-1" aria-label="Bulan sebelumnya">${ic(I.prev)}</button><div style="text-align:center;line-height:1.25"><strong>${monthLabel(S.month)}</strong>${payday() > 1 ? `<div class="muted" style="font-size:12px;font-weight:500">${rangeLabel(S.month)}</div>` : ''}</div><button class="iconbtn" data-act="month" data-d="1" aria-label="Bulan berikutnya">${ic(I.next)}</button></div>` : '';
   const banner = '';
   const body = { home: viewHome, tx: viewTx, budget: viewBudget, inv: viewInv, plan: viewPlan }[S.tab]();
   $('#view').innerHTML = banner + monthbar + body;
@@ -538,7 +559,7 @@ function viewHome() {
   if (t.inc === 0 && t.exp === 0) msg = 'Belum ada catatan bulan ini. Ketuk tombol + untuk mencatat pemasukan atau pengeluaran.';
   else if (t.inc === 0) msg = 'Catat pemasukan bulan ini supaya sisa uangmu terhitung.';
   else if (ratio > 1) msg = `Pengeluaran sudah melewati pemasukan sebesar ${rp(t.exp - t.inc)}.`;
-  else if (p !== null && p < 1) msg = ratio > p + 0.05 ? `Sudah terpakai ${pct(ratio)} pemasukan, padahal bulan baru berjalan ${pct(p)}. Coba rem pengeluaran.` : `Terpakai ${pct(ratio)} pemasukan, bulan berjalan ${pct(p)}. Masih sesuai jalur.`;
+  else if (p !== null && p < 1) msg = ratio > p + 0.05 ? `Sudah terpakai ${pct(ratio)} pemasukan, padahal periode baru berjalan ${pct(p)}. Coba rem pengeluaran.` : `Terpakai ${pct(ratio)} pemasukan, periode berjalan ${pct(p)}. Masih sesuai jalur.`;
   else msg = `Kamu menyisihkan ${pct(1 - ratio)} dari pemasukan ${monthLabel(m)}.`;
   const paceCls = p === null ? '' : p > .82 ? 'edge-r' : p < .18 ? 'edge-l' : '';
   const paceLbl = p === null ? '' : p >= 1 ? 'akhir bulan' : 'hari ini';
@@ -685,7 +706,7 @@ function viewBudget() {
   const totalBudget = Object.values(bm).reduce((a, b) => a + b, 0);
   const target = +S.set.targetPemasukan || 0;
   const usedInBudget = Object.keys(bm).reduce((a, k) => a + (spent[k] || 0), 0);
-  const cur = m === thisMonth(), daysLeft = cur ? daysIn(m) - new Date().getDate() + 1 : 0;
+  const cur = m === curPeriod(), daysLeft = cur ? dayDiff(today(), periodRange(m)[1]) + 1 : 0;
   const remain = totalBudget - usedInBudget;
 
   if (!totalBudget) {
@@ -881,7 +902,7 @@ function confirmBtn(btn, fn) {
 /* ---------- Form transaksi ---------- */
 function txForm(id) {
   const ex = id && S.tx.find(t => t.id === id);
-  const t = ex ? Object.assign({}, ex) : { id: uid(), tanggal: S.month === thisMonth() ? today() : S.month + '-01', jenis: 'Pengeluaran', kategori: '', jumlah: 0, akun: S.set.akun[0] || '', catatan: '', dibuat: '' };
+  const t = ex ? Object.assign({}, ex) : { id: uid(), tanggal: S.month === curPeriod() ? today() : periodRange(S.month)[0], jenis: 'Pengeluaran', kategori: '', jumlah: 0, akun: S.set.akun[0] || '', catatan: '', dibuat: '' };
   const cats = j => { const l = (j === 'Pemasukan' ? S.set.kategoriPemasukan : S.set.kategoriPengeluaran).slice(); if (t.kategori && t.jenis === j && !l.includes(t.kategori)) l.push(t.kategori); return l; };
   const accs = S.set.akun.slice(); if (t.akun && !accs.includes(t.akun)) accs.push(t.akun);
   openSheet(ex ? 'Ubah transaksi' : 'Catat transaksi', `
@@ -920,11 +941,21 @@ function txForm(id) {
   });
 }
 
+/* ---------- Tanggal gajian ---------- */
+function paydaySelect(id) {
+  return `<select class="inp" id="${id}">${Array.from({ length: 31 }, (_, i) => i + 1).map(d => `<option value="${d}" ${d === payday() ? 'selected' : ''}>${d === 1 ? '1 (awal bulan, sesuai kalender)' : 'Tanggal ' + d}</option>`).join('')}</select>`;
+}
+function paydayInfo(d) {
+  if (d <= 1) return 'Periode mengikuti bulan kalender: 1 sampai akhir bulan.';
+  return `Periode dimulai setiap tanggal ${d} sampai tanggal ${d - 1} bulan berikutnya. Contoh: gaji ${d} November masuk ke periode Desember (${d} Nov – ${d - 1} Des).${d > 28 ? ' Di bulan yang lebih pendek, periode dimulai di hari terakhir bulan itu.' : ''}`;
+}
+
 /* ---------- Form anggaran ---------- */
 function budgetForm() {
   const bm = budgetMap(); const cats = S.set.kategoriPengeluaran.slice(); Object.keys(bm).forEach(k => { if (!cats.includes(k)) cats.push(k); });
   openSheet('Anggaran bulanan', `
-    <p class="muted" style="font-size:13.5px">Berlaku untuk setiap bulan. Kosongkan kategori yang tidak ingin dibatasi.</p>
+    <p class="muted" style="font-size:13.5px">Berlaku untuk setiap periode gajian. Kosongkan kategori yang tidak ingin dibatasi.</p>
+    <div class="field"><label for="b-pay">Tanggal gajian</label>${paydaySelect('b-pay')}<p class="note" id="b-payinfo"></p></div>
     <div class="field"><label for="b-inc">Target pemasukan per bulan</label><input class="inp num" id="b-inc" data-amount inputmode="numeric" placeholder="0" value="${S.set.targetPemasukan ? nf.format(S.set.targetPemasukan) : ''}"></div>
     <div class="field"><span class="lbl">Batas belanja per kategori</span>
       ${cats.map((k, i) => `<div class="bud-row"><label for="b-${i}">${esc(k)}</label><input class="inp" id="b-${i}" data-k="${esc(k)}" data-amount inputmode="numeric" placeholder="0" value="${bm[k] ? nf.format(bm[k]) : ''}"></div>`).join('')}
@@ -937,11 +968,14 @@ function budgetForm() {
       $('#b-sum', root).innerHTML = `<div class="kv" style="padding-top:0"><span>Total anggaran</span><strong class="num">${rp(tot)}</strong></div>${inc ? `<div class="kv"><span>Sisa untuk ditabung</span><strong class="num ${inc - tot < 0 ? 'neg' : ''}">${rp(inc - tot)} (${pct((inc - tot) / inc)})</strong></div>` : ''}`;
     };
     root.addEventListener('input', sum); sum();
+    const pinfo = () => { $('#b-payinfo', root).textContent = paydayInfo(+$('#b-pay', root).value); };
+    $('#b-pay', root).addEventListener('change', pinfo); pinfo();
     $('#b-save', root).addEventListener('click', () => {
       const list = $$('[data-k]', root).map(el => ({ kategori: el.dataset.k, jumlah: parseAmt(el.value) })).filter(b => b.jumlah > 0);
-      S.budgets = list; S.set.targetPemasukan = parseAmt($('#b-inc', root).value);
+      S.budgets = list; S.set.targetPemasukan = parseAmt($('#b-inc', root).value); S.set.tanggalGajian = +$('#b-pay', root).value;
+      S.month = curPeriod(); S.monthTouched = false;
       closeSheet(); render(); toast('Anggaran disimpan');
-      persist('saveBudgets', list); persist('saveSettings', { targetPemasukan: S.set.targetPemasukan });
+      persist('saveBudgets', list); persist('saveSettings', { targetPemasukan: S.set.targetPemasukan, tanggalGajian: S.set.tanggalGajian });
     });
   });
 }
@@ -1071,6 +1105,7 @@ function settingsSheet() {
       <div class="btns" style="margin-top:8px"><button class="btn ghost block" id="s-pw">Simpan password baru</button></div></div>`
     : `<div class="field" style="margin-top:20px"><span class="lbl">${admin ? 'Kunci admin (jangan dibagikan, dipakai untuk HP kamu yang lain)' : 'Kode akses kamu (dipakai bila memasang di HP lain)'}</span>
       <div class="addrow" style="margin-top:0"><input class="inp num" id="s-key" readonly value="${esc((CFG() || {}).key || '')}"><button class="btn ghost" id="s-copy">Salin</button></div></div>`}
+    <div class="field" style="margin-top:20px"><label for="s-pay">Tanggal gajian (awal periode)</label>${paydaySelect('s-pay')}<p class="note">${esc(paydayInfo(payday()))}</p></div>
     ${LISTS.map(([k, l]) => `<div class="field" style="margin-top:20px"><span class="lbl">${l}</span>
       <div class="chips" data-list="${k}">${S.set[k].map((v, i) => `<button type="button" class="chip rm" data-i="${i}" aria-label="Hapus ${esc(v)}">${esc(v)}<i aria-hidden="true">×</i></button>`).join('')}</div>
       <div class="addrow"><input class="inp" placeholder="Tambah baru" data-add="${k}" aria-label="Tambah ${l}"><button class="btn ghost" data-addbtn="${k}">Tambah</button></div></div>`).join('')}
@@ -1078,6 +1113,7 @@ function settingsSheet() {
     <div class="btns"><button class="btn ghost block" id="s-reload">Muat ulang data</button><button class="btn danger block" id="s-unlink">Keluar dari HP ini</button></div>`,
   root => {
     const so = $('#s-open', root); if (so) so.addEventListener('click', () => window.open(S.sheetUrl, '_blank'));
+    $('#s-pay', root).addEventListener('change', e => { S.set.tanggalGajian = +e.target.value; S.month = curPeriod(); S.monthTouched = false; persist('saveSettings', { tanggalGajian: S.set.tanggalGajian }); render(); settingsSheet(); toast('Tanggal gajian disimpan'); });
     const su = $('#s-users', root); if (su) su.addEventListener('click', usersSheet);
     $('#s-reload', root).addEventListener('click', () => { closeSheet(); load(); });
     const sc = $('#s-copy', root); if (sc) sc.addEventListener('click', () => copyText($('#s-key', root).value, admin ? 'Kunci admin disalin' : 'Kode disalin'));
@@ -1140,7 +1176,7 @@ async function usersSheet() {
     <p class="note">Orang yang menerima link ini bisa membuat akun sendiri dengan username dan password, lalu menunggu persetujuanmu. Atau tambahkan langsung lewat nama di bawah untuk mengirim link undangan pribadi.</p>
     <div class="addrow" style="margin-top:12px"><input class="inp" id="u-name" placeholder="Nama pengguna baru" maxlength="40" aria-label="Nama pengguna baru"><button class="btn" id="u-add">Tambah</button></div>
     <p class="err" id="u-err"></p>
-    <div class="sec-h" style="margin:14px 2px 8px"><h2>Pengguna</h2><span class="muted" style="font-size:13px">${monthLabel(S.month)}</span></div>
+    <div class="sec-h" style="margin:14px 2px 8px"><h2>Pengguna</h2><span class="muted" style="font-size:13px">${monthLabel(S.month)} (kalender)</span></div>
     <div id="u-list"><div class="loading" style="padding:24px"><div class="spinner"></div>Memuat daftar pengguna…</div></div>`,
   async root => {
     $('#u-signup', root).addEventListener('click', shareSignup);
@@ -1209,7 +1245,7 @@ document.addEventListener('click', e => {
   if (!a) return;
   const act = a.dataset.act, id = a.dataset.id;
   if (act === 'close') return closeSheet();
-  if (act === 'month') { S.month = addMonth(S.month, +a.dataset.d); S.selMonth = null; return render(); }
+  if (act === 'month') { S.month = addMonth(S.month, +a.dataset.d); S.monthTouched = true; S.selMonth = null; return render(); }
   if (act === 'selmonth') { S.selMonth = a.dataset.m; return render(); }
   if (act === 'fab') return S.tab === 'inv' ? invForm() : S.tab === 'plan' ? goalForm() : txForm();
   if (act === 'edit-tx') return txForm(id);
