@@ -1,6 +1,6 @@
 /**
  * Finansialku — perencana keuangan pribadi
- * Backend Google Apps Script (versi 4: banyak pengguna, daftar dengan username & password).
+ * Backend Google Apps Script (versi 5: banyak pengguna + asisten AI Claude Haiku).
  *
  * Semua data disimpan di Google Sheet "Finansialku — Data" di Google Drive kamu.
  * Sheet dibuat otomatis saat aplikasi pertama kali dibuka.
@@ -55,8 +55,8 @@ function doPost(e) {
     const ctx = auth_(key);
     if (!ctx) return json_({ ok: false, auth: true, error: 'Kode akses salah atau sudah dinonaktifkan. Minta kode baru ke admin.' });
     CTX = ctx;
-    const userFns = { getAllData: getAllData, saveRecord: saveRecord, saveRecords: saveRecords, deleteRecord: deleteRecord, saveBudgets: saveBudgets, saveSettings: saveSettings, changePassword: changePassword };
-    const adminFns = { listUsers: listUsers, addUser: addUser, setUserActive: setUserActive, resetUserCode: resetUserCode, renameUser: renameUser, userSummary: userSummary, approveUser: approveUser, rejectUser: rejectUser, resetPassword: resetPassword };
+    const userFns = { getAllData: getAllData, saveRecord: saveRecord, saveRecords: saveRecords, deleteRecord: deleteRecord, saveBudgets: saveBudgets, saveSettings: saveSettings, changePassword: changePassword, chat: chat, aiStatus: aiStatus };
+    const adminFns = { listUsers: listUsers, addUser: addUser, setUserActive: setUserActive, resetUserCode: resetUserCode, renameUser: renameUser, userSummary: userSummary, approveUser: approveUser, rejectUser: rejectUser, resetPassword: resetPassword, getAiConfig: getAiConfig, setAiConfig: setAiConfig };
     const fn = userFns[req.fn] || (ctx.role === 'admin' ? adminFns[req.fn] : null);
     if (!fn) return json_({ ok: false, error: 'Fungsi tidak dikenal atau khusus admin: ' + req.fn });
     return json_({ ok: true, data: fn.apply(null, req.args || []) });
@@ -484,5 +484,156 @@ function resetPassword(kode, newPw) {
     usersSheet_().getRange(u.row, 7, 1, 4).setValues([[hash_(newPw, salt), salt, 0, 0]]);
     return publicUser_(u);
   });
+}
+
+/* ---------- Asisten AI (Claude Haiku 5.5) ---------- */
+// Kunci API Anthropic disimpan di Script Properties (tidak pernah dikirim ke HP).
+// Admin memasang kunci dari menu Pengaturan di aplikasi, atau lewat
+// Setelan project > Properti skrip dengan nama AI_KEY.
+
+const AI_MODEL = 'claude-haiku-5-5';
+const AI_ADMIN_LIMIT = 200;
+
+const AI_SYSTEM = [
+  'Kamu adalah Asisten Finansialku, asisten keuangan pribadi yang ramah untuk pengguna di Indonesia.',
+  'Selalu jawab dalam bahasa Indonesia yang santai dan jelas. Jawaban singkat: 2-6 kalimat atau daftar pendek, kecuali pengguna minta penjelasan panjang.',
+  'Gunakan DATA PENGGUNA di bawah untuk menjawab pertanyaan tentang keuangannya. Jangan mengarang angka yang tidak ada di data; bila data tidak cukup, katakan terus terang.',
+  'Format uang: Rp 1.250.000. "rb"/"ribu" = x1.000, "jt"/"juta" = x1.000.000. Contoh: 10rb = 10000, 1,5jt = 1500000.',
+  'Bila pengguna menyebut pemasukan atau pengeluaran yang ingin dicatat (misalnya "beli gorengan 10rb"), panggil alat catat_transaksi. Pilih kategori dan akun HANYA dari daftar yang tersedia; bila akun tidak disebut, pakai akun pertama dalam daftar. Tanggal default hari ini; "kemarin" berarti hari sebelumnya. Bila jumlahnya tidak jelas, tanyakan dulu.',
+  'Setelah memanggil alat, beri satu kalimat singkat bahwa draf siap dan pengguna tinggal menekan Simpan. Jangan bilang transaksi sudah tersimpan.',
+  'Untuk saran investasi, berikan gambaran umum dan risikonya, tanpa menjanjikan hasil, dan ingatkan bahwa keputusan ada di tangan pengguna. Jangan memberi nasihat untuk aktivitas ilegal atau judi.'
+].join('\n');
+
+const AI_TOOL = {
+  name: 'catat_transaksi',
+  description: 'Siapkan draf satu atau beberapa transaksi untuk dicatat. Pengguna akan mengonfirmasi sebelum disimpan.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      transaksi: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            jenis: { type: 'string', enum: ['Pengeluaran', 'Pemasukan'] },
+            kategori: { type: 'string', description: 'Salah satu kategori dari daftar pengguna' },
+            jumlah: { type: 'number', description: 'Jumlah dalam rupiah, bilangan bulat' },
+            akun: { type: 'string', description: 'Salah satu akun dari daftar pengguna' },
+            tanggal: { type: 'string', description: 'Format YYYY-MM-DD' },
+            catatan: { type: 'string', description: 'Keterangan singkat, misalnya "Gorengan"' }
+          },
+          required: ['jenis', 'kategori', 'jumlah']
+        }
+      }
+    },
+    required: ['transaksi']
+  }
+};
+
+function aiCfg_() {
+  const p = PropertiesService.getScriptProperties();
+  return { key: p.getProperty('AI_KEY') || '', forUsers: p.getProperty('AI_USERS') !== 'tidak', limit: Number(p.getProperty('AI_LIMIT')) || 30 };
+}
+
+function getAiConfig() {
+  const c = aiCfg_();
+  return { hasKey: !!c.key, keyHint: c.key ? c.key.slice(0, 10) + '…' + c.key.slice(-4) : '', forUsers: c.forUsers, limit: c.limit };
+}
+
+function setAiConfig(o) {
+  o = o || {};
+  const p = PropertiesService.getScriptProperties();
+  if (o.key !== undefined) {
+    const k = String(o.key || '').trim();
+    if (!k) p.deleteProperty('AI_KEY');
+    else if (!/^sk-ant-/.test(k)) throw new Error('Kunci API Anthropic biasanya diawali "sk-ant-". Periksa lagi kuncinya.');
+    else p.setProperty('AI_KEY', k);
+  }
+  if (o.forUsers !== undefined) p.setProperty('AI_USERS', o.forUsers ? 'ya' : 'tidak');
+  if (o.limit !== undefined) p.setProperty('AI_LIMIT', String(Math.max(1, Math.min(500, Number(o.limit) || 30))));
+  return getAiConfig();
+}
+
+function aiUsageKey_() {
+  const who = CTX && CTX.role === 'user' ? CTX.kode : 'admin';
+  return 'ai_' + who + '_' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd');
+}
+
+function aiStatus() {
+  const c = aiCfg_(), admin = !CTX || CTX.role === 'admin';
+  const used = Number(CacheService.getScriptCache().get(aiUsageKey_())) || 0;
+  return {
+    available: !!c.key && (admin || c.forUsers),
+    reason: !c.key ? 'nokey' : (!admin && !c.forUsers ? 'off' : ''),
+    limit: admin ? AI_ADMIN_LIMIT : c.limit,
+    used: used
+  };
+}
+
+function chat(history, context) {
+  const st = aiStatus();
+  if (!st.available) throw new Error(st.reason === 'nokey' ? 'Asisten belum diaktifkan: admin perlu memasang kunci API di Pengaturan.' : 'Asisten AI sedang dimatikan oleh admin.');
+  if (st.used >= st.limit) throw new Error('Batas harian asisten tercapai (' + st.limit + ' pesan). Coba lagi besok.');
+
+  // rapikan riwayat: maksimal 12 pesan terakhir, bergantian user/assistant, diawali user
+  const msgs = [];
+  (history || []).slice(-12).forEach(function (m) {
+    const role = m && m.role === 'assistant' ? 'assistant' : 'user';
+    const text = String((m && m.content) || '').slice(0, 2000).trim();
+    if (!text) return;
+    if (msgs.length && msgs[msgs.length - 1].role === role) msgs[msgs.length - 1].content += '\n' + text;
+    else msgs.push({ role: role, content: text });
+  });
+  while (msgs.length && msgs[0].role !== 'user') msgs.shift();
+  if (!msgs.length || msgs[msgs.length - 1].role !== 'user') throw new Error('Pesan kosong.');
+
+  const body = {
+    model: AI_MODEL,
+    max_tokens: 1024,
+    system: AI_SYSTEM + '\n\n=== DATA PENGGUNA ===\n' + String(context || '').slice(0, 12000),
+    messages: msgs,
+    tools: [AI_TOOL]
+  };
+  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-api-key': aiCfg_().key, 'anthropic-version': '2023-06-01' },
+    payload: JSON.stringify(body),
+    muteHttpExceptions: true
+  });
+  const code = res.getResponseCode();
+  let j = {};
+  try { j = JSON.parse(res.getContentText()); } catch (e) { j = {}; }
+  if (code !== 200) {
+    const msg = String((j.error && j.error.message) || '');
+    if (code === 401) throw new Error('Kunci API ditolak Anthropic. Periksa kunci di Pengaturan.');
+    if (/credit balance/i.test(msg)) throw new Error('Saldo API Claude habis. Isi ulang di platform.claude.com/settings/billing.');
+    if (code === 429) throw new Error('Asisten sedang sibuk menerima terlalu banyak permintaan. Coba lagi sebentar.');
+    if (code === 529 || code >= 500) throw new Error('Layanan AI sedang sibuk. Coba lagi beberapa saat.');
+    throw new Error('Asisten gagal menjawab (' + code + '): ' + msg.slice(0, 200));
+  }
+
+  const cache = CacheService.getScriptCache(), used = st.used + 1;
+  cache.put(aiUsageKey_(), String(used), 21600);
+
+  let text = '';
+  const drafts = [];
+  (j.content || []).forEach(function (b) {
+    if (b.type === 'text') text += (text ? '\n' : '') + b.text;
+    if (b.type === 'tool_use' && b.name === 'catat_transaksi' && b.input && b.input.transaksi) {
+      b.input.transaksi.forEach(function (t) {
+        const jumlah = Math.round(Number(t.jumlah) || 0);
+        if (jumlah > 0) drafts.push({ jenis: t.jenis === 'Pemasukan' ? 'Pemasukan' : 'Pengeluaran', kategori: String(t.kategori || ''), jumlah: jumlah, akun: String(t.akun || ''), tanggal: String(t.tanggal || ''), catatan: String(t.catatan || '') });
+      });
+    }
+  });
+  if (!text && drafts.length) text = 'Ini drafnya. Periksa sebentar, lalu ketuk Simpan untuk mencatat.';
+  return { text: text.trim(), drafts: drafts, used: used, limit: st.limit };
+}
+
+/** Jalankan sekali dari editor (pilih fungsi ini, lalu Jalankan) untuk memberi izin menghubungi layanan AI. */
+function izinkanAI() {
+  const r = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'get', muteHttpExceptions: true });
+  Logger.log('Izin akses internet aktif. Status uji: ' + r.getResponseCode());
 }
 

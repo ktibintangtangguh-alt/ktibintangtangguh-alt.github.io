@@ -211,6 +211,37 @@ button.row:active{background:var(--hl)}
 .sheet-h h3{font-size:18px;font-weight:800;letter-spacing:-.02em}
 @keyframes up{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
 @keyframes fade{from{opacity:0}}
+.chat-head{display:flex;justify-content:space-between;align-items:baseline;margin:2px 2px 12px}
+.chat-head strong{font-size:18px;font-weight:800;letter-spacing:-.02em}
+.chat-head .muted{font-size:13px}
+.chat-empty{text-align:center;padding:26px 8px;color:var(--ink-2)}
+.chat-empty strong{display:block;color:var(--ink);font-size:16px;margin-bottom:4px}
+.chat-empty p{font-size:14px}
+.msg{max-width:88%;padding:10px 14px;border-radius:18px;margin:8px 0;font-size:15px;line-height:1.5;word-wrap:break-word}
+.msg.user{margin-left:auto;background:var(--brand);color:var(--on-brand);border-bottom-right-radius:6px}
+.msg.ai{background:var(--surface);border-bottom-left-radius:6px}
+.msg.ai.err{background:transparent;border:1.5px solid var(--neg);color:var(--ink)}
+.msg .li{display:block;padding-left:14px;position:relative}
+.msg .li::before{content:"";position:absolute;left:3px;top:.7em;width:5px;height:5px;border-radius:50%;background:var(--ink-3)}
+.msg.typing{display:flex;gap:5px;width:64px}
+.msg.typing i{width:7px;height:7px;border-radius:50%;background:var(--ink-3);animation:blink 1s infinite}
+.msg.typing i:nth-child(2){animation-delay:.15s}.msg.typing i:nth-child(3){animation-delay:.3s}
+@keyframes blink{0%,100%{opacity:.25}50%{opacity:1}}
+.draft{margin-top:10px;padding:12px;border-radius:14px;background:var(--paper);border:1px solid var(--line)}
+.draft-top{display:flex;align-items:center;gap:10px}
+.draft-top .grow{flex:1;min-width:0}
+.draft-top .t{font-weight:600}
+.draft-top .s{font-size:12.5px;color:var(--ink-2)}
+.draft .btn{min-height:40px;font-size:14px}
+.draft-ok{margin-top:8px;font-size:13px;font-weight:600;color:var(--pos)}
+.draft.saved{opacity:.8}
+.chat-bar{position:fixed;left:0;right:0;bottom:calc(64px + env(safe-area-inset-bottom));z-index:25;display:flex;gap:8px;align-items:flex-end;padding:8px 12px;background:var(--paper);border-top:1px solid var(--line);max-width:560px;margin:0 auto}
+.chat-bar textarea{flex:1;resize:none;min-height:46px;max-height:120px;border-radius:14px;border:1.5px solid var(--line);background:var(--surface);padding:11px 14px;font-size:16px;outline:none;line-height:1.35}
+.chat-bar textarea:focus{border-color:var(--brand)}
+.chat-bar .btn{width:46px;min-height:46px;padding:0;border-radius:14px}
+body.tab-chat main{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
+body.tab-chat .fab{display:none}
+.tabs button{font-size:10.5px}
 .toast{position:fixed;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(10px);background:var(--ink);color:var(--surface);padding:11px 16px;border-radius:12px;font-size:14px;font-weight:500;opacity:0;pointer-events:none;transition:.2s;z-index:60;max-width:calc(100% - 32px);text-align:center}
 .toast.show{opacity:1;transform:translateX(-50%)}
 .loading{padding:60px 20px;text-align:center;color:var(--ink-2)}
@@ -241,6 +272,7 @@ button.row:active{background:var(--hl)}
   <button data-tab="budget"><svg class="i" viewBox="0 0 24 24"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3"/><path d="M4 7.5V18a2 2 0 0 0 2 2h14V8H6.5A2.5 2.5 0 0 1 4 5.5"/><path d="M16 14h.5"/></svg>Anggaran</button>
   <button data-tab="inv"><svg class="i" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>Investasi</button>
   <button data-tab="plan"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".8"/></svg>Rencana</button>
+  <button data-tab="chat"><svg class="i" viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H9l-5 4z"/><path d="M8.5 9h7M8.5 12h4.5"/></svg>Asisten</button>
 </nav>
 
 <div class="sheet-wrap" id="sheetWrap" aria-hidden="true">
@@ -545,10 +577,12 @@ function render() {
   fab.setAttribute('aria-label', S.tab === 'inv' ? 'Tambah investasi' : S.tab === 'plan' ? 'Tambah target' : 'Catat transaksi');
   const monthbar = MONTH_TABS.includes(S.tab) ? `<div class="monthbar"><button class="iconbtn" data-act="month" data-d="-1" aria-label="Bulan sebelumnya">${ic(I.prev)}</button><div style="text-align:center;line-height:1.25"><strong>${monthLabel(S.month)}</strong>${payday() > 1 ? `<div class="muted" style="font-size:12px;font-weight:500">${rangeLabel(S.month)}</div>` : ''}</div><button class="iconbtn" data-act="month" data-d="1" aria-label="Bulan berikutnya">${ic(I.next)}</button></div>` : '';
   const banner = '';
-  const body = { home: viewHome, tx: viewTx, budget: viewBudget, inv: viewInv, plan: viewPlan }[S.tab]();
+  document.body.classList.toggle('tab-chat', S.tab === 'chat');
+  const body = { home: viewHome, tx: viewTx, budget: viewBudget, inv: viewInv, plan: viewPlan, chat: viewChat }[S.tab]();
   $('#view').innerHTML = banner + monthbar + body;
   if (S.tab === 'plan') bindCalc();
   if (S.tab === 'tx') bindTxSearch();
+  if (S.tab === 'chat') bindChat();
 }
 
 /* ---------- Beranda ---------- */
@@ -873,6 +907,107 @@ function bindProj(rows) {
   svg.addEventListener('pointermove', showAt); svg.addEventListener('pointerdown', showAt);
 }
 
+/* ================= Asisten AI ================= */
+const CHAT = { msgs: LS.get('fk-chat') || [], busy: false, status: null };
+const saveChat = () => LS.set('fk-chat', CHAT.msgs.slice(-40));
+const CHAT_SUGGEST = ['Beli gorengan 10rb pakai tunai', 'Periode ini aku paling boros di mana?', 'Sisa anggaran makan berapa?', 'Gimana caranya nabung 2 juta per bulan?'];
+
+/* Ringkasan data untuk AI: hanya angka yang perlu, supaya hemat token */
+function aiContext() {
+  const m = curPeriod(), pm = addMonth(m, -1), t = totals(m), tp = totals(pm), cat = expByCat(m), catp = expByCat(pm), bm = budgetMap();
+  const [a, b] = periodRange(m), it = invTotals(), bal = balances();
+  const L = [];
+  L.push(`Hari ini: ${DAYS[new Date().getDay()]}, ${today()}. Nama pengguna: ${S.userName || 'Admin'}.`);
+  L.push(`Tanggal gajian: ${payday()}. Periode berjalan "${monthLabel(m)}": ${a} s.d. ${b} (sisa ${dayDiff(today(), b) + 1} hari).`);
+  L.push(`Periode ini: pemasukan ${t.inc}, pengeluaran ${t.exp}, sisa ${t.net}. Periode lalu (${monthLabel(pm)}): pemasukan ${tp.inc}, pengeluaran ${tp.exp}.`);
+  L.push('Pengeluaran per kategori periode ini: ' + (Object.entries(cat).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${v}`).join('; ') || 'belum ada'));
+  L.push('Pengeluaran per kategori periode lalu: ' + (Object.entries(catp).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${v}`).join('; ') || 'belum ada'));
+  L.push(`Target pemasukan per periode: ${+S.set.targetPemasukan || 0}. Anggaran (batas / terpakai periode ini): ` + (Object.keys(bm).map(k => `${k} ${bm[k]} / ${cat[k] || 0}`).join('; ') || 'belum diatur'));
+  L.push('Saldo akun: ' + Object.entries(bal).map(([k, v]) => `${k} ${v}`).join('; '));
+  L.push(`Investasi: total modal ${it.modal}, nilai ${it.nilai}. ` + S.inv.map(i => `${i.nama} (${i.jenis}) modal ${i.modal} nilai ${i.nilai}`).join('; '));
+  L.push('Target tabungan: ' + (S.goals.map(g => `${g.nama} ${g.terkumpul}/${g.target} tenggat ${String(g.tenggat).slice(0, 7)}`).join('; ') || 'belum ada'));
+  L.push('Daftar kategori pengeluaran: ' + S.set.kategoriPengeluaran.join(', '));
+  L.push('Daftar kategori pemasukan: ' + S.set.kategoriPemasukan.join(', '));
+  L.push('Daftar akun: ' + S.set.akun.join(', '));
+  const recent = S.tx.slice().sort((x, y) => (y.tanggal + y.dibuat).localeCompare(x.tanggal + x.dibuat)).slice(0, 25);
+  L.push('25 transaksi terakhir: ' + (recent.map(r => `${r.tanggal} ${r.jenis} ${r.kategori} ${r.jumlah} ${r.akun}${r.catatan ? ' (' + r.catatan + ')' : ''}`).join('; ') || 'belum ada'));
+  return L.join('\n');
+}
+
+function mdLite(s) {
+  return esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/^[-•] (.*)$/gm, '<span class="li">$1</span>').replace(/\n/g, '<br>').replace(/<\/span><br>/g, '</span>');
+}
+function draftHtml(d, mi, di) {
+  const inc = d.jenis === 'Pemasukan';
+  return `<div class="draft ${d.saved ? 'saved' : ''}">
+    <div class="draft-top"><div class="glyph ${inc ? 'in' : ''}">${esc(initial(d.kategori))}</div>
+      <div class="grow"><div class="t">${esc(d.kategori)}</div><div class="s">${esc([d.catatan, d.akun, d.tanggal ? dateShort(d.tanggal) : ''].filter(Boolean).join(', '))}</div></div>
+      <div class="num ${inc ? 'pos' : ''}" style="font-weight:800">${inc ? '+' : '−'}${rp(d.jumlah)}</div></div>
+    ${d.saved ? '<div class="draft-ok">Tersimpan</div>' : `<div class="btn-row" style="margin-top:10px"><button class="btn" data-draft="save" data-m="${mi}" data-d="${di}">Simpan</button><button class="btn ghost" data-draft="edit" data-m="${mi}" data-d="${di}">Ubah</button></div>`}
+  </div>`;
+}
+function chatListHtml() {
+  if (!CHAT.msgs.length) return `<div class="chat-empty"><div class="mark" style="width:48px;height:48px;border-radius:15px;font-size:16px;margin:0 auto 12px">AI</div>
+    <strong>Tanya atau catat apa saja</strong><p>Contoh: “beli gorengan 10rb”, “periode ini boros di mana?”, atau “berapa yang harus ditabung per bulan untuk DP rumah?”</p>
+    <div class="chips" style="justify-content:center;margin-top:12px">${CHAT_SUGGEST.map(q => `<button class="chip" data-ask="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>`;
+  return CHAT.msgs.map((m, mi) => m.role === 'user'
+    ? `<div class="msg user">${esc(m.content)}</div>`
+    : `<div class="msg ai ${m.err ? 'err' : ''}">${mdLite(m.content)}${(m.drafts || []).map((d, di) => draftHtml(d, mi, di)).join('')}</div>`).join('')
+    + (CHAT.busy ? '<div class="msg ai typing"><i></i><i></i><i></i></div>' : '');
+}
+function viewChat() {
+  const st = CHAT.status;
+  const info = !st ? '' : !st.available
+    ? `<div class="banner">${st.reason === 'nokey' ? (S.role === 'user' ? 'Asisten belum diaktifkan oleh admin.' : 'Pasang kunci API Claude dulu di Pengaturan > Asisten AI.') : 'Asisten AI sedang dimatikan oleh admin.'}</div>`
+    : '';
+  return `<div class="chat-head"><div><strong>Asisten</strong><span class="muted" id="chat-quota">${st && st.available ? ` ${Math.max(0, st.limit - st.used)} pesan lagi hari ini` : ''}</span></div>
+      ${CHAT.msgs.length ? '<button class="link" id="chat-clear">Hapus percakapan</button>' : ''}</div>
+    ${info}<div id="chat-list">${chatListHtml()}</div>
+    <form class="chat-bar" id="chat-form"><textarea id="chat-in" rows="1" placeholder="Tulis pesan…" aria-label="Pesan untuk asisten" maxlength="1500"></textarea>
+      <button class="btn" id="chat-send" aria-label="Kirim">${ic('<path d="M5 12h14M13 6l6 6-6 6"/>')}</button></form>
+    <p class="note" style="text-align:center;margin-top:8px">Jawaban AI bisa keliru. Periksa angka penting sebelum mengambil keputusan.</p>`;
+}
+function scrollChat() { requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight)); }
+function refreshChat() { const l = $('#chat-list'); if (l) l.innerHTML = chatListHtml(); const q = $('#chat-quota'); if (q && CHAT.status && CHAT.status.available) q.textContent = ` ${Math.max(0, CHAT.status.limit - CHAT.status.used)} pesan lagi hari ini`; scrollChat(); }
+async function sendChat(text) {
+  text = String(text || '').trim(); if (!text || CHAT.busy) return;
+  if (!navigator.onLine) return toast('Asisten butuh koneksi internet.');
+  CHAT.msgs.push({ role: 'user', content: text }); CHAT.busy = true; saveChat(); refreshChat();
+  const history = CHAT.msgs.filter(m => !m.err).slice(-12).map(m => ({ role: m.role, content: m.content + ((m.drafts || []).length ? '\n[Draf: ' + m.drafts.map(d => `${d.jenis} ${d.kategori} ${d.jumlah}${d.saved ? ' (sudah disimpan)' : ''}`).join('; ') + ']' : '') }));
+  try {
+    const r = await api('chat', history, aiContext());
+    CHAT.msgs.push({ role: 'assistant', content: r.text || '…', drafts: r.drafts || [] });
+    if (CHAT.status) { CHAT.status.used = r.used; CHAT.status.limit = r.limit; }
+  } catch (e) { CHAT.msgs.push({ role: 'assistant', content: e.message, err: true }); }
+  CHAT.busy = false; saveChat(); if (S.tab === 'chat') refreshChat();
+}
+function saveDraft(mi, di) {
+  const d = CHAT.msgs[mi] && CHAT.msgs[mi].drafts[di]; if (!d || d.saved) return;
+  const cats = d.jenis === 'Pemasukan' ? S.set.kategoriPemasukan : S.set.kategoriPengeluaran;
+  const rec = { id: uid(), tanggal: /^\d{4}-\d{2}-\d{2}$/.test(d.tanggal) ? d.tanggal : today(), jenis: d.jenis, kategori: cats.includes(d.kategori) ? d.kategori : (cats.includes('Lainnya') ? 'Lainnya' : cats[0]), jumlah: d.jumlah, akun: S.set.akun.includes(d.akun) ? d.akun : S.set.akun[0], catatan: d.catatan || '', dibuat: new Date().toISOString() };
+  S.tx.push(rec); d.saved = true; saveChat(); refreshChat(); toast('Transaksi dicatat'); persist('saveRecord', 'Transaksi', rec);
+}
+document.addEventListener('click', e => {
+  if (S.tab !== 'chat' || !e.target.closest('#view')) return;
+    const q = e.target.closest('[data-ask]'); if (q) return sendChat(q.dataset.ask);
+    const d = e.target.closest('[data-draft]'); if (!d) return;
+    const mi = +d.dataset.m, di = +d.dataset.d;
+    if (d.dataset.draft === 'save') return saveDraft(mi, di);
+    const x = CHAT.msgs[mi].drafts[di];
+    txForm(null, { jenis: x.jenis, kategori: x.kategori, jumlah: x.jumlah, akun: x.akun, catatan: x.catatan, tanggal: /^\d{4}-\d{2}-\d{2}$/.test(x.tanggal) ? x.tanggal : today() }, () => { x.saved = true; saveChat(); refreshChat(); });
+  });
+
+function bindChat() {
+  const inp = $('#chat-in'), form = $('#chat-form');
+  const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(120, inp.scrollHeight) + 'px'; };
+  inp.addEventListener('input', grow);
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !/Android|iPhone/i.test(navigator.userAgent)) { e.preventDefault(); form.requestSubmit(); } });
+  form.addEventListener('submit', e => { e.preventDefault(); const v = inp.value; inp.value = ''; grow(); sendChat(v); });
+  const cl = $('#chat-clear'); if (cl) confirmBtn(cl, () => { CHAT.msgs = []; saveChat(); render(); });
+  if (!CHAT.status) api('aiStatus').then(st => { CHAT.status = st; if (S.tab === 'chat') render(); }).catch(() => { });
+  scrollChat();
+}
+
 /* ================= Lembar bawah (form) ================= */
 function openSheet(title, html, mount) {
   $('#sheetTitle').textContent = title;
@@ -900,9 +1035,9 @@ function confirmBtn(btn, fn) {
 }
 
 /* ---------- Form transaksi ---------- */
-function txForm(id) {
+function txForm(id, prefill, onSaved) {
   const ex = id && S.tx.find(t => t.id === id);
-  const t = ex ? Object.assign({}, ex) : { id: uid(), tanggal: S.month === curPeriod() ? today() : periodRange(S.month)[0], jenis: 'Pengeluaran', kategori: '', jumlah: 0, akun: S.set.akun[0] || '', catatan: '', dibuat: '' };
+  const t = ex ? Object.assign({}, ex) : Object.assign({ id: uid(), tanggal: S.month === curPeriod() ? today() : periodRange(S.month)[0], jenis: 'Pengeluaran', kategori: '', jumlah: 0, akun: S.set.akun[0] || '', catatan: '', dibuat: '' }, prefill || {});
   const cats = j => { const l = (j === 'Pemasukan' ? S.set.kategoriPemasukan : S.set.kategoriPengeluaran).slice(); if (t.kategori && t.jenis === j && !l.includes(t.kategori)) l.push(t.kategori); return l; };
   const accs = S.set.akun.slice(); if (t.akun && !accs.includes(t.akun)) accs.push(t.akun);
   openSheet(ex ? 'Ubah transaksi' : 'Catat transaksi', `
@@ -932,7 +1067,7 @@ function txForm(id) {
       if (!rec.kategori) return $('#f-err', root).textContent = 'Pilih kategori.';
       const i = S.tx.findIndex(x => x.id === rec.id); if (i >= 0) S.tx[i] = rec; else S.tx.push(rec);
       closeSheet(); render(); toast(ex ? 'Perubahan disimpan' : 'Transaksi dicatat');
-      persist('saveRecord', 'Transaksi', rec);
+      persist('saveRecord', 'Transaksi', rec); if (onSaved) onSaved();
     });
     if (ex) confirmBtn($('#f-del', root), () => {
       S.tx = S.tx.filter(x => x.id !== t.id); closeSheet(); render(); toast('Transaksi dihapus');
@@ -1098,7 +1233,8 @@ function settingsSheet() {
     <div class="banner" style="margin:4px 0 0">${admin
       ? 'Kamu masuk sebagai admin. Datamu tersimpan di Google Sheet “Finansialku — Data” di Google Drive kamu.'
       : `Kamu masuk sebagai <strong>${esc(S.userName)}</strong>${uname ? ` (@${esc(uname)})` : ''}. Datamu tersimpan di Google Sheet terpisah yang dikelola admin.`}${pend ? ` Ada ${pend} perubahan yang menunggu dikirim.` : ''}</div>
-    ${admin ? `<div class="btns"><button class="btn block" id="s-users">Kelola pengguna</button>${S.sheetUrl ? '<button class="btn ghost block" id="s-open">Buka Google Sheet saya</button>' : ''}</div>` : ''}
+    ${admin ? `<div class="btns"><button class="btn block" id="s-users">Kelola pengguna</button>${S.sheetUrl ? '<button class="btn ghost block" id="s-open">Buka Google Sheet saya</button>' : ''}</div>
+    <div class="field" style="margin-top:20px"><span class="lbl">Asisten AI (Claude Haiku 5.5)</span><div id="s-ai" class="note" style="margin-top:0">Memuat status…</div></div>` : ''}
     ${uname ? `<div class="field" style="margin-top:20px"><span class="lbl">Ganti password</span>
       <input class="inp" id="s-old" type="password" autocomplete="current-password" placeholder="Password lama">
       <input class="inp" id="s-new" type="password" autocomplete="new-password" placeholder="Password baru, minimal 8 karakter" style="margin-top:8px">
@@ -1114,6 +1250,7 @@ function settingsSheet() {
   root => {
     const so = $('#s-open', root); if (so) so.addEventListener('click', () => window.open(S.sheetUrl, '_blank'));
     $('#s-pay', root).addEventListener('change', e => { S.set.tanggalGajian = +e.target.value; S.month = curPeriod(); S.monthTouched = false; persist('saveSettings', { tanggalGajian: S.set.tanggalGajian }); render(); settingsSheet(); toast('Tanggal gajian disimpan'); });
+    if (admin) aiSettings(root);
     const su = $('#s-users', root); if (su) su.addEventListener('click', usersSheet);
     $('#s-reload', root).addEventListener('click', () => { closeSheet(); load(); });
     const sc = $('#s-copy', root); if (sc) sc.addEventListener('click', () => copyText($('#s-key', root).value, admin ? 'Kunci admin disalin' : 'Kode disalin'));
@@ -1121,7 +1258,7 @@ function settingsSheet() {
       const n = $('#s-new', root).value; if (n.length < 8) return toast('Password baru minimal 8 karakter.');
       sp.disabled = true; try { await api('changePassword', $('#s-old', root).value, n); toast('Password diganti'); $('#s-old', root).value = $('#s-new', root).value = ''; } catch (e) { toast(e.message); } sp.disabled = false;
     });
-    $('#s-unlink', root).addEventListener('click', () => { if (pend && !confirm('Masih ada perubahan yang belum terkirim. Tetap keluar?')) return; const u = (CFG() || {}).url; if (u) LS.set('fk-api', u); LS.del('fk-config'); LS.del('fk-cache'); LS.del('fk-outbox'); location.reload(); });
+    $('#s-unlink', root).addEventListener('click', () => { if (pend && !confirm('Masih ada perubahan yang belum terkirim. Tetap keluar?')) return; const u = (CFG() || {}).url; if (u) LS.set('fk-api', u); LS.del('fk-config'); LS.del('fk-cache'); LS.del('fk-outbox'); LS.del('fk-chat'); location.reload(); });
     const saveList = k => { persist('saveSettings', { [k]: S.set[k] }); render(); settingsSheet(); };
     root.addEventListener('click', e => {
       const rm = e.target.closest('.chip.rm');
@@ -1130,6 +1267,26 @@ function settingsSheet() {
       if (ab) { const k = ab.dataset.addbtn, inp = $(`[data-add="${k}"]`, root), v = inp.value.trim(); if (!v) return; if (S.set[k].includes(v)) return toast('Sudah ada.'); S.set[k] = S.set[k].concat(v); saveList(k); }
     });
   });
+}
+
+/* ---------- Pengaturan asisten AI (admin) ---------- */
+async function aiSettings(root) {
+  const box = $('#s-ai', root); if (!box) return;
+  const draw = c => {
+    box.className = '';
+    box.innerHTML = `<p class="note" style="margin-top:0">${c.hasKey ? `Kunci terpasang: <span class="num">${esc(c.keyHint)}</span>` : 'Belum ada kunci API. Buat di platform.claude.com > API Keys, lalu tempel di sini.'}</p>
+      <div class="addrow"><input class="inp" id="ai-key" type="password" autocomplete="off" placeholder="${c.hasKey ? 'Ganti kunci (sk-ant-…)' : 'Tempel kunci API (sk-ant-…)'}"><button class="btn ghost" id="ai-save">Simpan</button></div>
+      <label class="check"><input type="checkbox" id="ai-users" ${c.forUsers ? 'checked' : ''}><span>Izinkan semua pengguna memakai asisten</span></label>
+      <div class="field"><label for="ai-limit">Batas pesan per pengguna per hari</label><select class="inp" id="ai-limit">${[5, 10, 20, 30, 50, 100].map(n => `<option ${n === c.limit ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      ${c.hasKey ? '<button class="link" id="ai-del" style="margin-top:6px">Hapus kunci API</button>' : ''}
+      <p class="note">Kunci disimpan di Apps Script milikmu, bukan di HP. Biaya pemakaian semua pengguna ditagih ke saldo API kamu.</p>`;
+    const set = async (o, msg) => { try { const nc = await api('setAiConfig', o); CHAT.status = null; draw(nc); toast(msg); } catch (e) { toast(e.message); } };
+    $('#ai-save', box).addEventListener('click', () => { const k = $('#ai-key', box).value.trim(); if (!k) return toast('Tempel kunci API dulu.'); set({ key: k }, 'Kunci API disimpan'); });
+    $('#ai-users', box).addEventListener('change', e => set({ forUsers: e.target.checked }, e.target.checked ? 'Asisten dibuka untuk semua pengguna' : 'Asisten hanya untuk admin'));
+    $('#ai-limit', box).addEventListener('change', e => set({ limit: +e.target.value }, 'Batas harian disimpan'));
+    const del = $('#ai-del', box); if (del) confirmBtn(del, () => set({ key: '' }, 'Kunci API dihapus'));
+  };
+  try { draw(await api('getAiConfig')); } catch (e) { box.textContent = /tidak dikenal/.test(e.message) ? 'Perbarui Code.gs ke versi 5 untuk memakai asisten.' : e.message; }
 }
 
 /* ---------- Panel admin: kelola pengguna ---------- */
