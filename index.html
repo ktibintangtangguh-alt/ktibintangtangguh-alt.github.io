@@ -959,14 +959,14 @@ function chatListHtml() {
 function viewChat() {
   const st = CHAT.status;
   const info = !st ? '' : !st.available
-    ? `<div class="banner">${st.reason === 'nokey' ? (S.role === 'user' ? 'Asisten belum diaktifkan oleh admin.' : 'Pasang kunci API Claude dulu di Pengaturan > Asisten AI.') : (S.role === 'user' ? 'Kamu belum mendapat akses asisten AI. Minta admin mengaktifkannya untukmu.' : 'Asisten sedang tidak tersedia.')}</div>`
+    ? `<div class="banner">${st.reason === 'nokey' ? (S.role === 'user' ? 'Asisten belum diaktifkan oleh admin.' : 'Pasang kunci API dulu di Pengaturan > Asisten AI. Gemini bisa dipakai gratis.') : (S.role === 'user' ? 'Kamu belum mendapat akses asisten AI. Minta admin mengaktifkannya untukmu.' : 'Asisten sedang tidak tersedia.')}</div>`
     : '';
   return `<div class="chat-head"><div><strong>Asisten</strong><span class="muted" id="chat-quota">${st && st.available ? ` ${Math.max(0, st.limit - st.used)} pesan lagi hari ini` : ''}</span></div>
       ${CHAT.msgs.length ? '<button class="link" id="chat-clear">Hapus percakapan</button>' : ''}</div>
     ${info}<div id="chat-list">${chatListHtml()}</div>
     <form class="chat-bar" id="chat-form"><textarea id="chat-in" rows="1" placeholder="Tulis pesan…" aria-label="Pesan untuk asisten" maxlength="1500"></textarea>
       <button class="btn" id="chat-send" aria-label="Kirim">${ic('<path d="M5 12h14M13 6l6 6-6 6"/>')}</button></form>
-    <p class="note" style="text-align:center;margin-top:8px">Jawaban AI bisa keliru. Periksa angka penting sebelum mengambil keputusan.</p>`;
+    <p class="note" style="text-align:center;margin-top:8px">${st && st.provider === 'gemini' ? 'Diproses oleh Google Gemini (versi gratis): data yang dikirim bisa dipakai Google untuk pengembangan produk. ' : st && st.provider === 'claude' ? 'Diproses oleh Claude (Anthropic). ' : ''}Jawaban AI bisa keliru. Periksa angka penting sebelum mengambil keputusan.</p>`;
 }
 function scrollChat() { requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight)); }
 function refreshChat() { const l = $('#chat-list'); if (l) l.innerHTML = chatListHtml(); const q = $('#chat-quota'); if (q && CHAT.status && CHAT.status.available) q.textContent = ` ${Math.max(0, CHAT.status.limit - CHAT.status.used)} pesan lagi hari ini`; scrollChat(); }
@@ -1235,7 +1235,7 @@ function settingsSheet() {
       ? 'Kamu masuk sebagai admin. Datamu tersimpan di Google Sheet “Finansialku — Data” di Google Drive kamu.'
       : `Kamu masuk sebagai <strong>${esc(S.userName)}</strong>${uname ? ` (@${esc(uname)})` : ''}. Datamu tersimpan di Google Sheet terpisah yang dikelola admin.`}${pend ? ` Ada ${pend} perubahan yang menunggu dikirim.` : ''}</div>
     ${admin ? `<div class="btns"><button class="btn block" id="s-users">Kelola pengguna</button>${S.sheetUrl ? '<button class="btn ghost block" id="s-open">Buka Google Sheet saya</button>' : ''}</div>
-    <div class="field" style="margin-top:20px"><span class="lbl">Asisten AI (Claude Haiku 5.5)</span><div id="s-ai" class="note" style="margin-top:0">Memuat status…</div></div>` : ''}
+    <div class="field" style="margin-top:20px"><span class="lbl">Asisten AI</span><div id="s-ai" class="note" style="margin-top:0">Memuat status…</div></div>` : ''}
     ${uname ? `<div class="field" style="margin-top:20px"><span class="lbl">Ganti password</span>
       <input class="inp" id="s-old" type="password" autocomplete="current-password" placeholder="Password lama">
       <input class="inp" id="s-new" type="password" autocomplete="new-password" placeholder="Password baru, minimal 8 karakter" style="margin-top:8px">
@@ -1275,23 +1275,37 @@ async function aiSettings(root) {
   const box = $('#s-ai', root); if (!box) return;
   const draw = c => {
     box.className = '';
-    box.innerHTML = `<p class="note" style="margin-top:0">${c.hasKey ? `Kunci terpasang: <span class="num">${esc(c.keyHint)}</span>` : 'Belum ada kunci API. Buat di platform.claude.com > API Keys, lalu tempel di sini.'}</p>
-      <div class="addrow"><input class="inp" id="ai-key" type="password" autocomplete="off" placeholder="${c.hasKey ? 'Ganti kunci (sk-ant-…)' : 'Tempel kunci API (sk-ant-…)'}"><button class="btn ghost" id="ai-save">Simpan</button></div>
+    const gem = c.provider !== 'claude';
+    box.innerHTML = `<div class="field" style="margin-top:0"><label for="ai-prov">Penyedia AI</label><select class="inp" id="ai-prov">
+        <option value="gemini" ${gem ? 'selected' : ''}>Gemini (Google): gratis, tanpa kartu</option>
+        <option value="claude" ${gem ? '' : 'selected'}>Claude Haiku (Anthropic): berbayar, perlu kartu</option></select></div>
+      ${gem ? `<p class="note">${c.geminiHint ? `Kunci Gemini terpasang: <span class="num">${esc(c.geminiHint)}</span>` : 'Buat kunci gratis di <strong>aistudio.google.com/apikey</strong> (login akun Google, ketuk Create API key), lalu tempel di sini.'}</p>
+      <div class="addrow"><input class="inp" id="ai-gkey" type="password" autocomplete="off" placeholder="${c.geminiHint ? 'Ganti kunci (AIza…)' : 'Tempel kunci Gemini (AIza…)'}"><button class="btn ghost" id="ai-gsave">Simpan</button></div>
+      <p class="note">Versi gratis Gemini punya batas pemakaian, dan data yang dikirim bisa dipakai Google untuk mengembangkan produknya. Pengguna akan melihat catatan ini di tab Asisten.</p>
+      <details style="margin-top:8px"><summary class="note" style="cursor:pointer">Pengaturan lanjutan</summary>
+        <div class="addrow"><input class="inp" id="ai-gmodel" value="${esc(c.geminiModel || '')}" placeholder="gemini-3.5-flash"><button class="btn ghost" id="ai-gmsave">Simpan</button></div>
+        <p class="note">Nama model Gemini. Biarkan bawaan kecuali diminta.</p></details>`
+      : `<p class="note">${c.claudeHint ? `Kunci Claude terpasang: <span class="num">${esc(c.claudeHint)}</span>` : 'Buat kunci di platform.claude.com > API Keys (perlu saldo), lalu tempel di sini.'}</p>
+      <div class="addrow"><input class="inp" id="ai-key" type="password" autocomplete="off" placeholder="${c.claudeHint ? 'Ganti kunci (sk-ant-…)' : 'Tempel kunci API (sk-ant-…)'}"><button class="btn ghost" id="ai-save">Simpan</button></div>`}
       <div class="field"><label for="ai-mode">Siapa yang boleh memakai asisten</label><select class="inp" id="ai-mode">
         <option value="tidak" ${c.mode === 'tidak' ? 'selected' : ''}>Hanya saya (admin)</option>
         <option value="pilihan" ${c.mode === 'pilihan' ? 'selected' : ''}>Pengguna yang saya pilih</option>
         <option value="semua" ${c.mode === 'semua' || !c.mode ? 'selected' : ''}>Semua pengguna</option></select>
         <p class="note">${c.mode === 'pilihan' ? 'Atur izin tiap orang di Kelola pengguna: ketuk namanya, lalu Izinkan asisten AI.' : ''}</p></div>
       <div class="field"><label for="ai-limit">Batas pesan per pengguna per hari</label><select class="inp" id="ai-limit">${[5, 10, 20, 30, 50, 100].map(n => `<option ${n === c.limit ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
-      ${c.hasKey ? '<button class="link" id="ai-del" style="margin-top:6px">Hapus kunci API</button>' : ''}
-      <p class="note">Kunci disimpan di Apps Script milikmu, bukan di HP. Biaya pemakaian semua pengguna ditagih ke saldo API kamu.</p>`;
+      ${(gem ? c.geminiHint : c.claudeHint) ? '<button class="link" id="ai-del" style="margin-top:6px">Hapus kunci API</button>' : ''}
+      <p class="note">Kunci disimpan di Apps Script milikmu, bukan di HP.${gem ? '' : ' Biaya pemakaian semua pengguna ditagih ke saldo API kamu.'}</p>`;
     const set = async (o, msg) => { try { const nc = await api('setAiConfig', o); CHAT.status = null; draw(nc); toast(msg); } catch (e) { toast(e.message); } };
-    $('#ai-save', box).addEventListener('click', () => { const k = $('#ai-key', box).value.trim(); if (!k) return toast('Tempel kunci API dulu.'); set({ key: k }, 'Kunci API disimpan'); });
+    const on = (id, ev, fn) => { const el = $('#' + id, box); if (el) el.addEventListener(ev, fn); };
+    on('ai-prov', 'change', e => set({ provider: e.target.value }, e.target.value === 'gemini' ? 'Penyedia: Gemini (gratis)' : 'Penyedia: Claude Haiku'));
+    on('ai-save', 'click', () => { const k = $('#ai-key', box).value.trim(); if (!k) return toast('Tempel kunci API dulu.'); set({ key: k }, 'Kunci Claude disimpan'); });
+    on('ai-gsave', 'click', () => { const k = $('#ai-gkey', box).value.trim(); if (!k) return toast('Tempel kunci Gemini dulu.'); set({ geminiKey: k }, 'Kunci Gemini disimpan'); });
+    on('ai-gmsave', 'click', () => set({ geminiModel: $('#ai-gmodel', box).value.trim() }, 'Model disimpan'));
     $('#ai-mode', box).addEventListener('change', e => set({ mode: e.target.value }, ({ tidak: 'Asisten hanya untuk admin', pilihan: 'Asisten untuk pengguna pilihan. Atur di Kelola pengguna.', semua: 'Asisten dibuka untuk semua pengguna' })[e.target.value]));
     $('#ai-limit', box).addEventListener('change', e => set({ limit: +e.target.value }, 'Batas harian disimpan'));
-    const del = $('#ai-del', box); if (del) confirmBtn(del, () => set({ key: '' }, 'Kunci API dihapus'));
+    const del = $('#ai-del', box); if (del) confirmBtn(del, () => set(gem ? { geminiKey: '' } : { key: '' }, 'Kunci API dihapus'));
   };
-  try { draw(await api('getAiConfig')); } catch (e) { box.textContent = /tidak dikenal/.test(e.message) ? 'Perbarui Code.gs ke versi 5 untuk memakai asisten.' : e.message; }
+  try { draw(await api('getAiConfig')); } catch (e) { box.textContent = /tidak dikenal/.test(e.message) ? 'Perbarui Code.gs ke versi terbaru untuk memakai asisten.' : e.message; }
 }
 
 /* ---------- Panel admin: kelola pengguna ---------- */

@@ -1,6 +1,6 @@
 /**
  * Finansialku — perencana keuangan pribadi
- * Backend Google Apps Script (versi 6: banyak pengguna + asisten AI dengan izin per pengguna).
+ * Backend Google Apps Script (versi 7: banyak pengguna + asisten AI Gemini gratis / Claude Haiku).
  *
  * Semua data disimpan di Google Sheet "Finansialku — Data" di Google Drive kamu.
  * Sheet dibuat otomatis saat aplikasi pertama kali dibuka.
@@ -492,6 +492,8 @@ function resetPassword(kode, newPw) {
 // Setelan project > Properti skrip dengan nama AI_KEY.
 
 const AI_MODEL = 'claude-haiku-5-5';
+const GEMINI_MODEL = 'gemini-3.5-flash';
+const GEMINI_FALLBACK = 'gemini-2.5-flash';
 const AI_ADMIN_LIMIT = 200;
 
 const AI_SYSTEM = [
@@ -533,12 +535,16 @@ const AI_TOOL = {
 function aiCfg_() {
   const p = PropertiesService.getScriptProperties();
   const mode = p.getProperty('AI_MODE') || (p.getProperty('AI_USERS') === 'tidak' ? 'tidak' : 'semua'); // semua | pilihan | tidak
-  return { key: p.getProperty('AI_KEY') || '', mode: mode, forUsers: mode !== 'tidak', limit: Number(p.getProperty('AI_LIMIT')) || 30 };
+  const claudeKey = p.getProperty('AI_KEY') || '', geminiKey = p.getProperty('GEMINI_KEY') || '';
+  const provider = p.getProperty('AI_PROVIDER') || (claudeKey ? 'claude' : 'gemini');
+  return { provider: provider, key: provider === 'claude' ? claudeKey : geminiKey, claudeKey: claudeKey, geminiKey: geminiKey,
+    geminiModel: p.getProperty('GEMINI_MODEL') || GEMINI_MODEL, mode: mode, forUsers: mode !== 'tidak', limit: Number(p.getProperty('AI_LIMIT')) || 30 };
 }
 
 function getAiConfig() {
   const c = aiCfg_();
-  return { hasKey: !!c.key, keyHint: c.key ? c.key.slice(0, 10) + '…' + c.key.slice(-4) : '', mode: c.mode, forUsers: c.forUsers, limit: c.limit };
+  const hint = k => k ? k.slice(0, 8) + '…' + k.slice(-4) : '';
+  return { provider: c.provider, hasKey: !!c.key, keyHint: hint(c.key), claudeHint: hint(c.claudeKey), geminiHint: hint(c.geminiKey), geminiModel: c.geminiModel, mode: c.mode, forUsers: c.forUsers, limit: c.limit };
 }
 
 function setAiConfig(o) {
@@ -549,6 +555,20 @@ function setAiConfig(o) {
     if (!k) p.deleteProperty('AI_KEY');
     else if (!/^sk-ant-/.test(k)) throw new Error('Kunci API Anthropic biasanya diawali "sk-ant-". Periksa lagi kuncinya.');
     else p.setProperty('AI_KEY', k);
+  }
+  if (o.provider !== undefined) {
+    if (['claude', 'gemini'].indexOf(o.provider) < 0) throw new Error('Penyedia AI tidak dikenal.');
+    p.setProperty('AI_PROVIDER', o.provider);
+  }
+  if (o.geminiKey !== undefined) {
+    const g = String(o.geminiKey || '').trim();
+    if (!g) p.deleteProperty('GEMINI_KEY');
+    else if (!/^AIza[\w-]{20,}$/.test(g)) throw new Error('Kunci Gemini biasanya diawali "AIza". Salin ulang dari Google AI Studio.');
+    else p.setProperty('GEMINI_KEY', g);
+  }
+  if (o.geminiModel !== undefined) {
+    const m = String(o.geminiModel || '').trim();
+    if (!m) p.deleteProperty('GEMINI_MODEL'); else if (!/^gemini-[\w.-]+$/.test(m)) throw new Error('Nama model Gemini tidak valid.'); else p.setProperty('GEMINI_MODEL', m);
   }
   if (o.mode !== undefined) {
     if (['semua', 'pilihan', 'tidak'].indexOf(o.mode) < 0) throw new Error('Pilihan akses tidak dikenal.');
@@ -571,13 +591,14 @@ function aiStatus() {
     available: !!c.key && allowed,
     reason: !c.key ? 'nokey' : (!allowed ? 'off' : ''),
     limit: admin ? AI_ADMIN_LIMIT : c.limit,
-    used: used
+    used: used,
+    provider: c.provider
   };
 }
 
 function chat(history, context) {
   const st = aiStatus();
-  if (!st.available) throw new Error(st.reason === 'nokey' ? 'Asisten belum diaktifkan: admin perlu memasang kunci API di Pengaturan.' : 'Kamu belum mendapat akses asisten AI dari admin.');
+  if (!st.available) throw new Error(st.reason === 'nokey' ? 'Asisten belum diaktifkan: admin perlu memasang kunci API di Pengaturan > Asisten AI.' : 'Kamu belum mendapat akses asisten AI dari admin.');
   if (st.used >= st.limit) throw new Error('Batas harian asisten tercapai (' + st.limit + ' pesan). Coba lagi besok.');
 
   // rapikan riwayat: maksimal 12 pesan terakhir, bergantian user/assistant, diawali user
@@ -592,18 +613,32 @@ function chat(history, context) {
   while (msgs.length && msgs[0].role !== 'user') msgs.shift();
   if (!msgs.length || msgs[msgs.length - 1].role !== 'user') throw new Error('Pesan kosong.');
 
-  const body = {
-    model: AI_MODEL,
-    max_tokens: 1024,
-    system: AI_SYSTEM + '\n\n=== DATA PENGGUNA ===\n' + String(context || '').slice(0, 12000),
-    messages: msgs,
-    tools: [AI_TOOL]
-  };
+  const system = AI_SYSTEM + '\n\n=== DATA PENGGUNA ===\n' + String(context || '').slice(0, 12000);
+  const cfg = aiCfg_();
+  const out = cfg.provider === 'gemini' ? callGemini_(cfg, system, msgs) : callClaude_(cfg, system, msgs);
+
+  const cache = CacheService.getScriptCache(), used = st.used + 1;
+  cache.put(aiUsageKey_(), String(used), 21600);
+
+  let text = out.text;
+  const drafts = [];
+  out.calls.forEach(function (input) {
+    (input && input.transaksi || []).forEach(function (t) {
+      const jumlah = Math.round(Number(t.jumlah) || 0);
+      if (jumlah > 0) drafts.push({ jenis: t.jenis === 'Pemasukan' ? 'Pemasukan' : 'Pengeluaran', kategori: String(t.kategori || ''), jumlah: jumlah, akun: String(t.akun || ''), tanggal: String(t.tanggal || ''), catatan: String(t.catatan || '') });
+    });
+  });
+  if (!text && drafts.length) text = 'Ini drafnya. Periksa sebentar, lalu ketuk Simpan untuk mencatat.';
+  if (!text && !drafts.length) text = 'Maaf, saya belum bisa menjawab. Coba ulangi dengan kalimat lain.';
+  return { text: text.trim(), drafts: drafts, used: used, limit: st.limit };
+}
+
+function callClaude_(cfg, system, msgs) {
   const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
     method: 'post',
     contentType: 'application/json',
-    headers: { 'x-api-key': aiCfg_().key, 'anthropic-version': '2023-06-01' },
-    payload: JSON.stringify(body),
+    headers: { 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01' },
+    payload: JSON.stringify({ model: AI_MODEL, max_tokens: 1024, system: system, messages: msgs, tools: [AI_TOOL] }),
     muteHttpExceptions: true
   });
   const code = res.getResponseCode();
@@ -611,34 +646,89 @@ function chat(history, context) {
   try { j = JSON.parse(res.getContentText()); } catch (e) { j = {}; }
   if (code !== 200) {
     const msg = String((j.error && j.error.message) || '');
-    if (code === 401) throw new Error('Kunci API ditolak Anthropic. Periksa kunci di Pengaturan.');
+    if (code === 401) throw new Error('Kunci API Claude ditolak. Periksa kunci di Pengaturan.');
     if (/credit balance/i.test(msg)) throw new Error('Saldo API Claude habis. Isi ulang di platform.claude.com/settings/billing.');
-    if (code === 429) throw new Error('Asisten sedang sibuk menerima terlalu banyak permintaan. Coba lagi sebentar.');
+    if (code === 429) throw new Error('Asisten sedang menerima terlalu banyak permintaan. Coba lagi sebentar.');
     if (code === 529 || code >= 500) throw new Error('Layanan AI sedang sibuk. Coba lagi beberapa saat.');
     throw new Error('Asisten gagal menjawab (' + code + '): ' + msg.slice(0, 200));
   }
-
-  const cache = CacheService.getScriptCache(), used = st.used + 1;
-  cache.put(aiUsageKey_(), String(used), 21600);
-
   let text = '';
-  const drafts = [];
+  const calls = [];
   (j.content || []).forEach(function (b) {
     if (b.type === 'text') text += (text ? '\n' : '') + b.text;
-    if (b.type === 'tool_use' && b.name === 'catat_transaksi' && b.input && b.input.transaksi) {
-      b.input.transaksi.forEach(function (t) {
-        const jumlah = Math.round(Number(t.jumlah) || 0);
-        if (jumlah > 0) drafts.push({ jenis: t.jenis === 'Pemasukan' ? 'Pemasukan' : 'Pengeluaran', kategori: String(t.kategori || ''), jumlah: jumlah, akun: String(t.akun || ''), tanggal: String(t.tanggal || ''), catatan: String(t.catatan || '') });
-      });
-    }
+    if (b.type === 'tool_use' && b.name === 'catat_transaksi') calls.push(b.input);
   });
-  if (!text && drafts.length) text = 'Ini drafnya. Periksa sebentar, lalu ketuk Simpan untuk mencatat.';
-  return { text: text.trim(), drafts: drafts, used: used, limit: st.limit };
+  return { text: text, calls: calls };
+}
+
+/* Skema alat untuk Gemini (format OpenAPI milik Google) */
+const GEMINI_TOOL = {
+  functionDeclarations: [{
+    name: AI_TOOL.name,
+    description: AI_TOOL.description,
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        transaksi: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              jenis: { type: 'STRING', enum: ['Pengeluaran', 'Pemasukan'] },
+              kategori: { type: 'STRING', description: 'Salah satu kategori dari daftar pengguna' },
+              jumlah: { type: 'NUMBER', description: 'Jumlah dalam rupiah, bilangan bulat' },
+              akun: { type: 'STRING', description: 'Salah satu akun dari daftar pengguna' },
+              tanggal: { type: 'STRING', description: 'Format YYYY-MM-DD' },
+              catatan: { type: 'STRING', description: 'Keterangan singkat' }
+            },
+            required: ['jenis', 'kategori', 'jumlah']
+          }
+        }
+      },
+      required: ['transaksi']
+    }
+  }]
+};
+
+function callGemini_(cfg, system, msgs) {
+  const payload = JSON.stringify({
+    systemInstruction: { parts: [{ text: system }] },
+    contents: msgs.map(function (m) { return { role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }; }),
+    tools: [GEMINI_TOOL],
+    generationConfig: { maxOutputTokens: 2048, temperature: 0.4 }
+  });
+  const send = function (model) {
+    return UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+      method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': cfg.key }, payload: payload, muteHttpExceptions: true
+    });
+  };
+  let res = send(cfg.geminiModel), code = res.getResponseCode();
+  if (code === 404 && cfg.geminiModel !== GEMINI_FALLBACK) { res = send(GEMINI_FALLBACK); code = res.getResponseCode(); } // model tidak tersedia: pakai cadangan
+  let j = {};
+  try { j = JSON.parse(res.getContentText()); } catch (e) { j = {}; }
+  if (code !== 200) {
+    const msg = String((j.error && j.error.message) || ''), st = String((j.error && j.error.status) || '');
+    if (/API_KEY_INVALID|API key not valid/i.test(msg) || code === 401 || code === 403) throw new Error('Kunci Gemini ditolak. Periksa kunci di Pengaturan > Asisten AI.');
+    if (code === 429 || st === 'RESOURCE_EXHAUSTED') throw new Error('Kuota gratis Gemini sedang habis. Coba lagi beberapa saat atau besok.');
+    if (code === 404) throw new Error('Model Gemini tidak ditemukan. Ganti nama model di Pengaturan > Asisten AI.');
+    if (/location is not supported|not available in your country/i.test(msg)) throw new Error('Gemini API belum tersedia untuk lokasi akun ini.');
+    if (code >= 500) throw new Error('Layanan Gemini sedang sibuk. Coba lagi beberapa saat.');
+    throw new Error('Asisten gagal menjawab (' + code + '): ' + msg.slice(0, 200));
+  }
+  const cand = (j.candidates || [])[0] || {};
+  if (!cand.content && cand.finishReason === 'SAFETY') return { text: 'Maaf, pertanyaan itu tidak bisa saya jawab.', calls: [] };
+  let text = '';
+  const calls = [];
+  ((cand.content && cand.content.parts) || []).forEach(function (p) {
+    if (p.text && !p.thought) text += p.text;
+    if (p.functionCall && p.functionCall.name === 'catat_transaksi') calls.push(p.functionCall.args || {});
+  });
+  return { text: text, calls: calls };
 }
 
 /** Jalankan sekali dari editor (pilih fungsi ini, lalu Jalankan) untuk memberi izin menghubungi layanan AI. */
 function izinkanAI() {
-  const r = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'get', muteHttpExceptions: true });
+  const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models', { method: 'get', muteHttpExceptions: true });
   Logger.log('Izin akses internet aktif. Status uji: ' + r.getResponseCode());
 }
 
