@@ -1,6 +1,6 @@
 /**
  * Finansialku — perencana keuangan pribadi
- * Backend Google Apps Script (versi 5: banyak pengguna + asisten AI Claude Haiku).
+ * Backend Google Apps Script (versi 6: banyak pengguna + asisten AI dengan izin per pengguna).
  *
  * Semua data disimpan di Google Sheet "Finansialku — Data" di Google Drive kamu.
  * Sheet dibuat otomatis saat aplikasi pertama kali dibuka.
@@ -56,7 +56,7 @@ function doPost(e) {
     if (!ctx) return json_({ ok: false, auth: true, error: 'Kode akses salah atau sudah dinonaktifkan. Minta kode baru ke admin.' });
     CTX = ctx;
     const userFns = { getAllData: getAllData, saveRecord: saveRecord, saveRecords: saveRecords, deleteRecord: deleteRecord, saveBudgets: saveBudgets, saveSettings: saveSettings, changePassword: changePassword, chat: chat, aiStatus: aiStatus };
-    const adminFns = { listUsers: listUsers, addUser: addUser, setUserActive: setUserActive, resetUserCode: resetUserCode, renameUser: renameUser, userSummary: userSummary, approveUser: approveUser, rejectUser: rejectUser, resetPassword: resetPassword, getAiConfig: getAiConfig, setAiConfig: setAiConfig };
+    const adminFns = { listUsers: listUsers, addUser: addUser, setUserActive: setUserActive, resetUserCode: resetUserCode, renameUser: renameUser, userSummary: userSummary, approveUser: approveUser, rejectUser: rejectUser, resetPassword: resetPassword, getAiConfig: getAiConfig, setAiConfig: setAiConfig, setUserAi: setUserAi };
     const fn = userFns[req.fn] || (ctx.role === 'admin' ? adminFns[req.fn] : null);
     if (!fn) return json_({ ok: false, error: 'Fungsi tidak dikenal atau khusus admin: ' + req.fn });
     return json_({ ok: true, data: fn.apply(null, req.args || []) });
@@ -79,7 +79,7 @@ function auth_(key) {
   if (!u || !u.aktif || !u.sheetId) return null;
   let ss;
   try { ss = SpreadsheetApp.openById(u.sheetId); } catch (e) { throw new Error('Sheet milik ' + u.nama + ' tidak ditemukan. Minta admin memeriksanya.'); }
-  return { role: 'user', name: u.nama, kode: u.kode, ss: ss };
+  return { role: 'user', name: u.nama, kode: u.kode, ai: !!u.ai, ss: ss };
 }
 
 /** Jalankan dari editor bila lupa kunci admin; perangkat admin berikutnya yang terhubung menjadi admin. */
@@ -93,7 +93,7 @@ function json_(obj) {
 
 /* ---------- Pengguna (khusus admin) ---------- */
 
-const USER_COLS = ['kode', 'nama', 'sheetId', 'aktif', 'dibuat', 'username', 'hash', 'salt', 'gagal', 'kunciSampai'];
+const USER_COLS = ['kode', 'nama', 'sheetId', 'aktif', 'dibuat', 'username', 'hash', 'salt', 'gagal', 'kunciSampai', 'ai'];
 
 function usersSheet_() {
   const ss = adminDb_();
@@ -121,7 +121,7 @@ function readUsers_() {
     .map(function (r, i) {
       const st = String(r[3]) === 'tidak' ? 'nonaktif' : String(r[3]) === 'menunggu' ? 'menunggu' : 'aktif';
       return { row: i + 2, kode: String(r[0]), nama: String(r[1]), sheetId: String(r[2]), status: st, aktif: st === 'aktif', dibuat: String(r[4]),
-        username: String(r[5] || ''), hash: String(r[6] || ''), salt: String(r[7] || ''), gagal: Number(r[8]) || 0, kunciSampai: Number(r[9]) || 0 };
+        username: String(r[5] || ''), hash: String(r[6] || ''), salt: String(r[7] || ''), gagal: Number(r[8]) || 0, kunciSampai: Number(r[9]) || 0, ai: String(r[10] || '') === 'ya' };
     })
     .filter(function (u) { return u.kode; });
 }
@@ -131,7 +131,7 @@ function findUser_(kode) {
 }
 
 function publicUser_(u) {
-  return { kode: u.kode, nama: u.nama, aktif: u.aktif, status: u.status, username: u.username, dibuat: u.dibuat, sheetUrl: u.sheetId ? 'https://docs.google.com/spreadsheets/d/' + u.sheetId + '/edit' : '' };
+  return { kode: u.kode, nama: u.nama, aktif: u.aktif, status: u.status, username: u.username, ai: !!u.ai, dibuat: u.dibuat, sheetUrl: u.sheetId ? 'https://docs.google.com/spreadsheets/d/' + u.sheetId + '/edit' : '' };
 }
 
 function genCode_() {
@@ -532,12 +532,13 @@ const AI_TOOL = {
 
 function aiCfg_() {
   const p = PropertiesService.getScriptProperties();
-  return { key: p.getProperty('AI_KEY') || '', forUsers: p.getProperty('AI_USERS') !== 'tidak', limit: Number(p.getProperty('AI_LIMIT')) || 30 };
+  const mode = p.getProperty('AI_MODE') || (p.getProperty('AI_USERS') === 'tidak' ? 'tidak' : 'semua'); // semua | pilihan | tidak
+  return { key: p.getProperty('AI_KEY') || '', mode: mode, forUsers: mode !== 'tidak', limit: Number(p.getProperty('AI_LIMIT')) || 30 };
 }
 
 function getAiConfig() {
   const c = aiCfg_();
-  return { hasKey: !!c.key, keyHint: c.key ? c.key.slice(0, 10) + '…' + c.key.slice(-4) : '', forUsers: c.forUsers, limit: c.limit };
+  return { hasKey: !!c.key, keyHint: c.key ? c.key.slice(0, 10) + '…' + c.key.slice(-4) : '', mode: c.mode, forUsers: c.forUsers, limit: c.limit };
 }
 
 function setAiConfig(o) {
@@ -549,7 +550,10 @@ function setAiConfig(o) {
     else if (!/^sk-ant-/.test(k)) throw new Error('Kunci API Anthropic biasanya diawali "sk-ant-". Periksa lagi kuncinya.');
     else p.setProperty('AI_KEY', k);
   }
-  if (o.forUsers !== undefined) p.setProperty('AI_USERS', o.forUsers ? 'ya' : 'tidak');
+  if (o.mode !== undefined) {
+    if (['semua', 'pilihan', 'tidak'].indexOf(o.mode) < 0) throw new Error('Pilihan akses tidak dikenal.');
+    p.setProperty('AI_MODE', o.mode);
+  } else if (o.forUsers !== undefined) p.setProperty('AI_MODE', o.forUsers ? 'semua' : 'tidak');
   if (o.limit !== undefined) p.setProperty('AI_LIMIT', String(Math.max(1, Math.min(500, Number(o.limit) || 30))));
   return getAiConfig();
 }
@@ -561,10 +565,11 @@ function aiUsageKey_() {
 
 function aiStatus() {
   const c = aiCfg_(), admin = !CTX || CTX.role === 'admin';
+  const allowed = admin || c.mode === 'semua' || (c.mode === 'pilihan' && !!(CTX && CTX.ai));
   const used = Number(CacheService.getScriptCache().get(aiUsageKey_())) || 0;
   return {
-    available: !!c.key && (admin || c.forUsers),
-    reason: !c.key ? 'nokey' : (!admin && !c.forUsers ? 'off' : ''),
+    available: !!c.key && allowed,
+    reason: !c.key ? 'nokey' : (!allowed ? 'off' : ''),
     limit: admin ? AI_ADMIN_LIMIT : c.limit,
     used: used
   };
@@ -572,7 +577,7 @@ function aiStatus() {
 
 function chat(history, context) {
   const st = aiStatus();
-  if (!st.available) throw new Error(st.reason === 'nokey' ? 'Asisten belum diaktifkan: admin perlu memasang kunci API di Pengaturan.' : 'Asisten AI sedang dimatikan oleh admin.');
+  if (!st.available) throw new Error(st.reason === 'nokey' ? 'Asisten belum diaktifkan: admin perlu memasang kunci API di Pengaturan.' : 'Kamu belum mendapat akses asisten AI dari admin.');
   if (st.used >= st.limit) throw new Error('Batas harian asisten tercapai (' + st.limit + ' pesan). Coba lagi besok.');
 
   // rapikan riwayat: maksimal 12 pesan terakhir, bergantian user/assistant, diawali user
@@ -635,5 +640,15 @@ function chat(history, context) {
 function izinkanAI() {
   const r = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'get', muteHttpExceptions: true });
   Logger.log('Izin akses internet aktif. Status uji: ' + r.getResponseCode());
+}
+
+/** Admin mengizinkan / mencabut akses asisten AI untuk satu pengguna (dipakai saat mode "pilihan"). */
+function setUserAi(kode, izinkan) {
+  return withLock_(function () {
+    const u = findUser_(kode); if (!u) throw new Error('Pengguna tidak ditemukan.');
+    usersSheet_().getRange(u.row, 11).setValue(izinkan ? 'ya' : 'tidak');
+    u.ai = !!izinkan;
+    return publicUser_(u);
+  });
 }
 

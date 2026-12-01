@@ -211,6 +211,7 @@ button.row:active{background:var(--hl)}
 .sheet-h h3{font-size:18px;font-weight:800;letter-spacing:-.02em}
 @keyframes up{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
 @keyframes fade{from{opacity:0}}
+.tag-ai{display:inline-block;font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:6px;background:var(--brand-soft);color:var(--brand);vertical-align:2px;margin-left:4px}
 .chat-head{display:flex;justify-content:space-between;align-items:baseline;margin:2px 2px 12px}
 .chat-head strong{font-size:18px;font-weight:800;letter-spacing:-.02em}
 .chat-head .muted{font-size:13px}
@@ -958,7 +959,7 @@ function chatListHtml() {
 function viewChat() {
   const st = CHAT.status;
   const info = !st ? '' : !st.available
-    ? `<div class="banner">${st.reason === 'nokey' ? (S.role === 'user' ? 'Asisten belum diaktifkan oleh admin.' : 'Pasang kunci API Claude dulu di Pengaturan > Asisten AI.') : 'Asisten AI sedang dimatikan oleh admin.'}</div>`
+    ? `<div class="banner">${st.reason === 'nokey' ? (S.role === 'user' ? 'Asisten belum diaktifkan oleh admin.' : 'Pasang kunci API Claude dulu di Pengaturan > Asisten AI.') : (S.role === 'user' ? 'Kamu belum mendapat akses asisten AI. Minta admin mengaktifkannya untukmu.' : 'Asisten sedang tidak tersedia.')}</div>`
     : '';
   return `<div class="chat-head"><div><strong>Asisten</strong><span class="muted" id="chat-quota">${st && st.available ? ` ${Math.max(0, st.limit - st.used)} pesan lagi hari ini` : ''}</span></div>
       ${CHAT.msgs.length ? '<button class="link" id="chat-clear">Hapus percakapan</button>' : ''}</div>
@@ -1276,13 +1277,17 @@ async function aiSettings(root) {
     box.className = '';
     box.innerHTML = `<p class="note" style="margin-top:0">${c.hasKey ? `Kunci terpasang: <span class="num">${esc(c.keyHint)}</span>` : 'Belum ada kunci API. Buat di platform.claude.com > API Keys, lalu tempel di sini.'}</p>
       <div class="addrow"><input class="inp" id="ai-key" type="password" autocomplete="off" placeholder="${c.hasKey ? 'Ganti kunci (sk-ant-…)' : 'Tempel kunci API (sk-ant-…)'}"><button class="btn ghost" id="ai-save">Simpan</button></div>
-      <label class="check"><input type="checkbox" id="ai-users" ${c.forUsers ? 'checked' : ''}><span>Izinkan semua pengguna memakai asisten</span></label>
+      <div class="field"><label for="ai-mode">Siapa yang boleh memakai asisten</label><select class="inp" id="ai-mode">
+        <option value="tidak" ${c.mode === 'tidak' ? 'selected' : ''}>Hanya saya (admin)</option>
+        <option value="pilihan" ${c.mode === 'pilihan' ? 'selected' : ''}>Pengguna yang saya pilih</option>
+        <option value="semua" ${c.mode === 'semua' || !c.mode ? 'selected' : ''}>Semua pengguna</option></select>
+        <p class="note">${c.mode === 'pilihan' ? 'Atur izin tiap orang di Kelola pengguna: ketuk namanya, lalu Izinkan asisten AI.' : ''}</p></div>
       <div class="field"><label for="ai-limit">Batas pesan per pengguna per hari</label><select class="inp" id="ai-limit">${[5, 10, 20, 30, 50, 100].map(n => `<option ${n === c.limit ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
       ${c.hasKey ? '<button class="link" id="ai-del" style="margin-top:6px">Hapus kunci API</button>' : ''}
       <p class="note">Kunci disimpan di Apps Script milikmu, bukan di HP. Biaya pemakaian semua pengguna ditagih ke saldo API kamu.</p>`;
     const set = async (o, msg) => { try { const nc = await api('setAiConfig', o); CHAT.status = null; draw(nc); toast(msg); } catch (e) { toast(e.message); } };
     $('#ai-save', box).addEventListener('click', () => { const k = $('#ai-key', box).value.trim(); if (!k) return toast('Tempel kunci API dulu.'); set({ key: k }, 'Kunci API disimpan'); });
-    $('#ai-users', box).addEventListener('change', e => set({ forUsers: e.target.checked }, e.target.checked ? 'Asisten dibuka untuk semua pengguna' : 'Asisten hanya untuk admin'));
+    $('#ai-mode', box).addEventListener('change', e => set({ mode: e.target.value }, ({ tidak: 'Asisten hanya untuk admin', pilihan: 'Asisten untuk pengguna pilihan. Atur di Kelola pengguna.', semua: 'Asisten dibuka untuk semua pengguna' })[e.target.value]));
     $('#ai-limit', box).addEventListener('change', e => set({ limit: +e.target.value }, 'Batas harian disimpan'));
     const del = $('#ai-del', box); if (del) confirmBtn(del, () => set({ key: '' }, 'Kunci API dihapus'));
   };
@@ -1290,7 +1295,7 @@ async function aiSettings(root) {
 }
 
 /* ---------- Panel admin: kelola pengguna ---------- */
-const U = { list: null, sum: {} };
+const U = { list: null, sum: {}, aiMode: null };
 const signupLink = () => `${location.origin}${location.pathname}#daftar=${b64u.enc(JSON.stringify({ u: CFG().url }))}`;
 const signupText = () => `Yuk pakai Finansialku untuk mencatat keuanganmu (pemasukan, pengeluaran, anggaran, investasi).\n\n1. Buka link ini di Chrome HP: ${signupLink()}\n2. Ketuk "Daftar", buat username dan password sendiri.\n3. Tunggu saya menyetujui akunmu, lalu masuk.\n4. Ketuk ⋮ > Instal aplikasi.\n\nCatatan: datamu disimpan di Google Sheet terpisah di Google Drive saya, jadi saya bisa melihatnya.`;
 async function shareSignup() {
@@ -1320,7 +1325,7 @@ function usersListHtml() {
     if (s && !s.err) { ti += s.inc; te += s.exp; }
     const sub = u.status === 'menunggu' ? `Menunggu persetujuan${u.username ? ', @' + u.username : ''}` : !u.aktif ? 'Nonaktif' : !s ? 'Menghitung…' : s.err ? 'Ringkasan gagal dimuat' : s.n ? `Masuk ${short(s.inc)}, keluar ${short(s.exp)}` : 'Belum ada catatan bulan ini';
     return `<button class="row" data-uk="${esc(u.kode)}"><div class="glyph ${u.aktif ? 'in' : ''}">${esc(initial(u.nama))}</div>
-      <div class="grow"><div class="t">${esc(u.nama)}</div><div class="s">${esc(sub)}</div></div>
+      <div class="grow"><div class="t">${esc(u.nama)}${U.aiMode === 'semua' || (U.aiMode === 'pilihan' && u.ai) ? ' <span class="tag-ai">AI</span>' : ''}</div><div class="s">${esc(sub)}</div></div>
       <div class="r"><div class="num" style="font-weight:700">${s && !s.err && u.aktif ? short(s.inc - s.exp) : ''}</div><div class="s">${s && s.last ? 'terakhir ' + dateShort(s.last).replace(/ \d{4}$/, '') : ''}</div></div></button>`;
   }).join('');
   return `${pendingN ? `<div class="banner" style="margin-bottom:10px">${pendingN} pendaftaran menunggu persetujuanmu. Ketuk namanya untuk menyetujui.</div>` : ''}<div class="panel flush" style="background:var(--paper)">${rows}</div>
@@ -1345,6 +1350,7 @@ async function usersSheet() {
       catch (e) { $('#u-err', root).textContent = e.message; btn.disabled = false; btn.textContent = 'Tambah'; }
     });
     root.addEventListener('click', e => { const r = e.target.closest('[data-uk]'); if (r) userSheet(r.dataset.uk); });
+    api('getAiConfig').then(c => { U.aiMode = c.hasKey ? c.mode : null; if ($('#u-list') && U.list) $('#u-list').innerHTML = usersListHtml(); }).catch(() => { });
     try { U.list = await api('listUsers'); if ($('#u-list')) { $('#u-list').innerHTML = usersListHtml(); loadSummaries(U.list); } }
     catch (e) { if ($('#u-list')) $('#u-list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   });
@@ -1357,6 +1363,7 @@ function userSheet(kode, fresh) {
     ${fresh ? `<div class="banner">Pengguna dibuat. Kirim link undangannya ke ${esc(u.nama)} lewat WhatsApp.</div>` : ''}
     <div class="kv"><span>Status</span><strong>${statusLbl}</strong></div>
     ${u.username ? `<div class="kv"><span>Username</span><strong>@${esc(u.username)}</strong></div>` : ''}
+    ${pending ? '' : `<div class="kv"><span>Asisten AI</span><strong>${U.aiMode === 'semua' ? 'Diizinkan (semua pengguna)' : U.aiMode === 'tidak' ? 'Hanya admin' : u.ai ? 'Diizinkan' : 'Tidak diizinkan'}</strong></div>`}
     <div class="kv"><span>${pending ? 'Mendaftar' : 'Dibuat'}</span><strong>${u.dibuat ? dateShort(u.dibuat) : '-'}</strong></div>
     ${pending ? `<p class="note">Setujui hanya jika kamu mengenal orang ini. Setelah disetujui, Google Sheet miliknya dibuat di Drive kamu dan dia bisa masuk.</p>
       <div class="btns"><button class="btn block" id="v-approve">Setujui</button><button class="btn danger block" id="v-reject">Tolak pendaftaran</button></div>` : `
@@ -1367,6 +1374,7 @@ function userSheet(kode, fresh) {
     </div>
     <div class="field" style="margin-top:20px"><label for="v-name">Nama</label><div class="addrow" style="margin-top:0"><input class="inp" id="v-name" value="${esc(u.nama)}" maxlength="40"><button class="btn ghost" id="v-rename">Simpan</button></div></div>
     ${u.username ? `<div class="field"><label for="v-pw">Atur password baru (bila pengguna lupa)</label><div class="addrow" style="margin-top:0"><input class="inp" id="v-pw" type="text" autocomplete="off" placeholder="Minimal 8 karakter"><button class="btn ghost" id="v-pwset">Atur</button></div></div>` : ''}
+    ${U.aiMode === 'pilihan' ? `<div class="btns"><button class="btn ${u.ai ? 'ghost' : ''} block" id="v-ai">${u.ai ? 'Cabut akses asisten AI' : 'Izinkan asisten AI'}</button></div>` : U.aiMode ? `<p class="note">Untuk mengatur izin asisten per orang, ubah pilihan di Pengaturan > Asisten AI menjadi "Pengguna yang saya pilih".</p>` : ''}
     <div class="btns">
       <button class="btn ghost block" id="v-active">${u.aktif ? 'Nonaktifkan pengguna' : 'Aktifkan kembali'}</button>
       ${u.username ? '' : '<button class="btn danger block" id="v-reset">Ganti kode akses</button>'}
@@ -1386,6 +1394,7 @@ function userSheet(kode, fresh) {
     on('v-sheet', () => window.open(u.sheetUrl, '_blank'));
     on('v-rename', e => busy(e.target, async () => { const nu = await api('renameUser', kode, $('#v-name', root).value); replace(nu); toast('Nama disimpan'); userSheet(nu.kode); }));
     on('v-pwset', e => busy(e.target, async () => { const p = $('#v-pw', root).value; if (p.length < 8) throw new Error('Password minimal 8 karakter.'); const nu = await api('resetPassword', kode, p); replace(nu); toast('Password baru diatur. Beri tahu ' + nu.nama + '.'); userSheet(nu.kode); }));
+    on('v-ai', e => busy(e.target, async () => { const nu = await api('setUserAi', kode, !u.ai); replace(nu); toast(nu.ai ? `${nu.nama} sekarang bisa memakai asisten AI` : `Akses asisten AI ${nu.nama} dicabut`); userSheet(nu.kode); }));
     on('v-active', e => busy(e.target, async () => { const nu = await api('setUserActive', kode, !u.aktif); replace(nu); toast(nu.aktif ? 'Pengguna diaktifkan' : 'Pengguna dinonaktifkan'); userSheet(nu.kode); }));
     const rs = $('#v-reset', root); if (rs) confirmBtn(rs, () => busy(rs, async () => { const nu = await api('resetUserCode', kode); replace(nu); toast('Kode diganti. Kirim link undangan yang baru.'); userSheet(nu.kode); }));
   });
