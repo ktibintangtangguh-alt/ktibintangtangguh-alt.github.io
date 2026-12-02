@@ -1279,8 +1279,8 @@ async function aiSettings(root) {
     box.innerHTML = `<div class="field" style="margin-top:0"><label for="ai-prov">Penyedia AI</label><select class="inp" id="ai-prov">
         <option value="gemini" ${gem ? 'selected' : ''}>Gemini (Google): gratis, tanpa kartu</option>
         <option value="claude" ${gem ? '' : 'selected'}>Claude Haiku (Anthropic): berbayar, perlu kartu</option></select></div>
-      ${gem ? `<p class="note">${c.geminiHint ? `Kunci Gemini terpasang: <span class="num">${esc(c.geminiHint)}</span>` : 'Buat kunci gratis di <strong>aistudio.google.com/apikey</strong> (login akun Google, ketuk Create API key), lalu tempel di sini.'}</p>
-      <div class="addrow"><input class="inp" id="ai-gkey" type="password" autocomplete="off" placeholder="${c.geminiHint ? 'Ganti kunci (AIza…)' : 'Tempel kunci Gemini (AIza…)'}"><button class="btn ghost" id="ai-gsave">Simpan</button></div>
+      ${gem ? `<p class="note">${c.geminiHint ? `Kunci Gemini terpasang: <span class="num">${esc(c.geminiHint)}</span>` : 'Buat kunci gratis di <strong>aistudio.google.com/apikey</strong> (login akun Google, ketuk Create API key, lalu Copy key), lalu tempel di sini.'}</p>
+      <div class="addrow"><input class="inp" id="ai-gkey" type="password" autocomplete="off" placeholder="${c.geminiHint ? 'Ganti kunci (AQ.… atau AIza…)' : 'Tempel kunci Gemini (AQ.…)'}"><button class="btn ghost" id="ai-gsave">Simpan</button></div>
       <p class="note">Versi gratis Gemini punya batas pemakaian, dan data yang dikirim bisa dipakai Google untuk mengembangkan produknya. Pengguna akan melihat catatan ini di tab Asisten.</p>
       <details style="margin-top:8px"><summary class="note" style="cursor:pointer">Pengaturan lanjutan</summary>
         <div class="addrow"><input class="inp" id="ai-gmodel" value="${esc(c.geminiModel || '')}" placeholder="gemini-3.5-flash"><button class="btn ghost" id="ai-gmsave">Simpan</button></div>

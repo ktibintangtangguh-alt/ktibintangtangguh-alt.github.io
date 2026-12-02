@@ -563,7 +563,7 @@ function setAiConfig(o) {
   if (o.geminiKey !== undefined) {
     const g = String(o.geminiKey || '').trim();
     if (!g) p.deleteProperty('GEMINI_KEY');
-    else if (!/^AIza[\w-]{20,}$/.test(g)) throw new Error('Kunci Gemini biasanya diawali "AIza". Salin ulang dari Google AI Studio.');
+    else if (!/^(AIza[\w-]{20,}|AQ\.[\w.-]{20,})$/.test(g)) throw new Error('Kunci Gemini diawali "AQ." atau "AIza". Salin ulang dengan tombol Copy key di Google AI Studio.');
     else p.setProperty('GEMINI_KEY', g);
   }
   if (o.geminiModel !== undefined) {
