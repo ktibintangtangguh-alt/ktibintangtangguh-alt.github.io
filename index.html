@@ -953,7 +953,7 @@ function chatListHtml() {
     <div class="chips" style="justify-content:center;margin-top:12px">${CHAT_SUGGEST.map(q => `<button class="chip" data-ask="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>`;
   return CHAT.msgs.map((m, mi) => m.role === 'user'
     ? `<div class="msg user">${esc(m.content)}</div>`
-    : `<div class="msg ai ${m.err ? 'err' : ''}">${mdLite(m.content)}${(m.drafts || []).map((d, di) => draftHtml(d, mi, di)).join('')}</div>`).join('')
+    : `<div class="msg ai ${m.err ? 'err' : ''}">${mdLite(m.content)}${(m.drafts || []).map((d, di) => draftHtml(d, mi, di)).join('')}${m.err && m.retry && mi === CHAT.msgs.length - 1 && !CHAT.busy ? `<div style="margin-top:10px"><button class="btn ghost" data-resend="${mi}" style="min-height:38px;font-size:14px">Kirim ulang</button></div>` : ''}</div>`).join('')
     + (CHAT.busy ? '<div class="msg ai typing"><i></i><i></i><i></i></div>' : '');
 }
 function viewChat() {
@@ -976,10 +976,19 @@ async function sendChat(text) {
   CHAT.msgs.push({ role: 'user', content: text }); CHAT.busy = true; saveChat(); refreshChat();
   const history = CHAT.msgs.filter(m => !m.err).slice(-12).map(m => ({ role: m.role, content: m.content + ((m.drafts || []).length ? '\n[Draf: ' + m.drafts.map(d => `${d.jenis} ${d.kategori} ${d.jumlah}${d.saved ? ' (sudah disimpan)' : ''}`).join('; ') + ']' : '') }));
   try {
-    const r = await api('chat', history, aiContext());
+    let r;
+    try { r = await api('chat', history, aiContext()); }
+    catch (e1) {
+      if (e1.offline || e1.auth || !/menghubungi/.test(e1.message)) throw e1;
+      await new Promise(res => setTimeout(res, 2500));          // sambungan putus: coba sekali lagi
+      r = await api('chat', history, aiContext());
+    }
     CHAT.msgs.push({ role: 'assistant', content: r.text || '…', drafts: r.drafts || [] });
     if (CHAT.status) { CHAT.status.used = r.used; CHAT.status.limit = r.limit; }
-  } catch (e) { CHAT.msgs.push({ role: 'assistant', content: e.message, err: true }); }
+  } catch (e) {
+    const msg = /menghubungi/.test(e.message) ? 'Sambungan ke server terputus sebelum asisten selesai menjawab. Ketuk Kirim ulang untuk mencoba lagi.' : e.message;
+    CHAT.msgs.push({ role: 'assistant', content: msg, err: true, retry: text });
+  }
   CHAT.busy = false; saveChat(); if (S.tab === 'chat') refreshChat();
 }
 function saveDraft(mi, di) {
@@ -991,6 +1000,8 @@ function saveDraft(mi, di) {
 document.addEventListener('click', e => {
   if (S.tab !== 'chat' || !e.target.closest('#view')) return;
     const q = e.target.closest('[data-ask]'); if (q) return sendChat(q.dataset.ask);
+  const rs = e.target.closest('[data-resend]');
+  if (rs) { const i = +rs.dataset.resend, t = CHAT.msgs[i] && CHAT.msgs[i].retry; if (!t) return; CHAT.msgs.splice(i - 1, 2); saveChat(); return sendChat(t); }
     const d = e.target.closest('[data-draft]'); if (!d) return;
     const mi = +d.dataset.m, di = +d.dataset.d;
     if (d.dataset.draft === 'save') return saveDraft(mi, di);
