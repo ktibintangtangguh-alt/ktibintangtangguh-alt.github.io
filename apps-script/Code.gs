@@ -1,6 +1,6 @@
 /**
  * Finansialku — perencana keuangan pribadi
- * Backend Google Apps Script (versi 7: banyak pengguna + asisten AI Gemini gratis / Claude Haiku).
+ * Backend Google Apps Script (versi 7.2: banyak pengguna + asisten AI Gemini gratis / Claude Haiku).
  *
  * Semua data disimpan di Google Sheet "Finansialku — Data" di Google Drive kamu.
  * Sheet dibuat otomatis saat aplikasi pertama kali dibuka.
@@ -703,7 +703,11 @@ function callGemini_(cfg, system, msgs) {
     });
   };
   let res = send(cfg.geminiModel), code = res.getResponseCode();
-  if (code === 404 && cfg.geminiModel !== GEMINI_FALLBACK) { res = send(GEMINI_FALLBACK); code = res.getResponseCode(); } // model tidak tersedia: pakai cadangan
+  if ((code === 404 || code === 429 || code >= 500) && cfg.geminiModel !== GEMINI_FALLBACK) {
+    Utilities.sleep(500);
+    res = send(GEMINI_FALLBACK); code = res.getResponseCode(); // model utama penuh / tidak tersedia: pakai cadangan
+  }
+  if (code >= 500) { Utilities.sleep(1500); res = send(GEMINI_FALLBACK); code = res.getResponseCode(); } // coba sekali lagi
   let j = {};
   try { j = JSON.parse(res.getContentText()); } catch (e) { j = {}; }
   if (code !== 200) {
@@ -712,7 +716,7 @@ function callGemini_(cfg, system, msgs) {
     if (code === 429 || st === 'RESOURCE_EXHAUSTED') throw new Error('Kuota gratis Gemini sedang habis. Coba lagi beberapa saat atau besok.');
     if (code === 404) throw new Error('Model Gemini tidak ditemukan. Ganti nama model di Pengaturan > Asisten AI.');
     if (/location is not supported|not available in your country/i.test(msg)) throw new Error('Gemini API belum tersedia untuk lokasi akun ini.');
-    if (code >= 500) throw new Error('Layanan Gemini sedang sibuk. Coba lagi beberapa saat.');
+    if (code >= 500) throw new Error('Server Gemini sedang bermasalah (' + code + (st ? ' ' + st : '') + '). Coba lagi beberapa menit lagi.' + (msg ? ' Pesan Google: ' + msg.slice(0, 160) : ''));
     throw new Error('Asisten gagal menjawab (' + code + '): ' + msg.slice(0, 200));
   }
   const cand = (j.candidates || [])[0] || {};
