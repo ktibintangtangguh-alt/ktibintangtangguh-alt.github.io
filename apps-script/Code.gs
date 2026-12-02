@@ -1,6 +1,6 @@
 /**
  * Finansialku — perencana keuangan pribadi
- * Backend Google Apps Script (versi 7.2: banyak pengguna + asisten AI Gemini gratis / Claude Haiku).
+ * Backend Google Apps Script (versi 7.3: banyak pengguna + asisten AI Gemini gratis / Claude Haiku).
  *
  * Semua data disimpan di Google Sheet "Finansialku — Data" di Google Drive kamu.
  * Sheet dibuat otomatis saat aplikasi pertama kali dibuka.
@@ -492,8 +492,8 @@ function resetPassword(kode, newPw) {
 // Setelan project > Properti skrip dengan nama AI_KEY.
 
 const AI_MODEL = 'claude-haiku-5-5';
-const GEMINI_MODEL = 'gemini-3.5-flash';
-const GEMINI_FALLBACK = 'gemini-2.5-flash';
+const GEMINI_MODEL = 'gemini-3.1-flash-lite';
+const GEMINI_FALLBACKS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-lite-latest'];
 const AI_ADMIN_LIMIT = 200;
 
 const AI_SYSTEM = [
@@ -702,19 +702,21 @@ function callGemini_(cfg, system, msgs) {
       method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': cfg.key }, payload: payload, muteHttpExceptions: true
     });
   };
-  let res = send(cfg.geminiModel), code = res.getResponseCode();
-  if ((code === 404 || code === 429 || code >= 500) && cfg.geminiModel !== GEMINI_FALLBACK) {
-    Utilities.sleep(500);
-    res = send(GEMINI_FALLBACK); code = res.getResponseCode(); // model utama penuh / tidak tersedia: pakai cadangan
+  // coba model pilihan dulu, lalu cadangan bila penuh (503/429) atau tidak tersedia (404); maksimal 3 percobaan
+  const models = [cfg.geminiModel].concat(GEMINI_FALLBACKS.filter(function (m) { return m !== cfg.geminiModel; })).slice(0, 3);
+  let res, code;
+  for (let i = 0; i < models.length; i++) {
+    res = send(models[i]); code = res.getResponseCode();
+    if (!(code === 404 || code === 429 || code >= 500)) break;
   }
-  if (code >= 500) { Utilities.sleep(1500); res = send(GEMINI_FALLBACK); code = res.getResponseCode(); } // coba sekali lagi
   let j = {};
   try { j = JSON.parse(res.getContentText()); } catch (e) { j = {}; }
   if (code !== 200) {
     const msg = String((j.error && j.error.message) || ''), st = String((j.error && j.error.status) || '');
     if (/API_KEY_INVALID|API key not valid/i.test(msg) || code === 401 || code === 403) throw new Error('Kunci Gemini ditolak. Periksa kunci di Pengaturan > Asisten AI.');
     if (code === 429 || st === 'RESOURCE_EXHAUSTED') throw new Error('Kuota gratis Gemini sedang habis. Coba lagi beberapa saat atau besok.');
-    if (code === 404) throw new Error('Model Gemini tidak ditemukan. Ganti nama model di Pengaturan > Asisten AI.');
+    if (code === 503) throw new Error('Semua model Gemini sedang penuh. Coba lagi beberapa menit lagi.');
+    if (code === 404) throw new Error('Model Gemini tidak tersedia untuk akunmu. Ganti nama model di Pengaturan > Asisten AI > Pengaturan lanjutan (coba gemini-3.1-flash-lite).');
     if (/location is not supported|not available in your country/i.test(msg)) throw new Error('Gemini API belum tersedia untuk lokasi akun ini.');
     if (code >= 500) throw new Error('Server Gemini sedang bermasalah (' + code + (st ? ' ' + st : '') + '). Coba lagi beberapa menit lagi.' + (msg ? ' Pesan Google: ' + msg.slice(0, 160) : ''));
     throw new Error('Asisten gagal menjawab (' + code + '): ' + msg.slice(0, 200));
@@ -743,6 +745,17 @@ function setUserAi(kode, izinkan) {
     usersSheet_().getRange(u.row, 11).setValue(izinkan ? 'ya' : 'tidak');
     u.ai = !!izinkan;
     return publicUser_(u);
+  });
+}
+
+/** Alat bantu: jalankan dari editor untuk melihat model Gemini yang bisa dipakai kuncimu. */
+function cekModelGemini() {
+  const key = aiCfg_().geminiKey;
+  const base = 'https://generativelanguage.googleapis.com/v1beta/models';
+  [GEMINI_MODEL].concat(GEMINI_FALLBACKS).filter(function (m, i, a) { return a.indexOf(m) === i; }).forEach(function (m) {
+    const t = Date.now();
+    const x = UrlFetchApp.fetch(base + '/' + m + ':generateContent', { method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': key }, payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Balas satu kata: oke' }] }] }), muteHttpExceptions: true });
+    Logger.log(m + ' -> ' + x.getResponseCode() + ' (' + (Date.now() - t) + ' ms)');
   });
 }
 

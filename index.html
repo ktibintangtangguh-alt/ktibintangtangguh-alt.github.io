@@ -1283,7 +1283,7 @@ async function aiSettings(root) {
       <div class="addrow"><input class="inp" id="ai-gkey" type="password" autocomplete="off" placeholder="${c.geminiHint ? 'Ganti kunci (AQ.… atau AIza…)' : 'Tempel kunci Gemini (AQ.…)'}"><button class="btn ghost" id="ai-gsave">Simpan</button></div>
       <p class="note">Versi gratis Gemini punya batas pemakaian, dan data yang dikirim bisa dipakai Google untuk mengembangkan produknya. Pengguna akan melihat catatan ini di tab Asisten.</p>
       <details style="margin-top:8px"><summary class="note" style="cursor:pointer">Pengaturan lanjutan</summary>
-        <div class="addrow"><input class="inp" id="ai-gmodel" value="${esc(c.geminiModel || '')}" placeholder="gemini-3.5-flash"><button class="btn ghost" id="ai-gmsave">Simpan</button></div>
+        <div class="addrow"><input class="inp" id="ai-gmodel" value="${esc(c.geminiModel || '')}" placeholder="gemini-3.1-flash-lite"><button class="btn ghost" id="ai-gmsave">Simpan</button></div>
         <p class="note">Nama model Gemini. Biarkan bawaan kecuali diminta.</p></details>`
       : `<p class="note">${c.claudeHint ? `Kunci Claude terpasang: <span class="num">${esc(c.claudeHint)}</span>` : 'Buat kunci di platform.claude.com > API Keys (perlu saldo), lalu tempel di sini.'}</p>
       <div class="addrow"><input class="inp" id="ai-key" type="password" autocomplete="off" placeholder="${c.claudeHint ? 'Ganti kunci (sk-ant-…)' : 'Tempel kunci API (sk-ant-…)'}"><button class="btn ghost" id="ai-save">Simpan</button></div>`}
