@@ -253,6 +253,7 @@ main,#view{overflow-x:clip}
 .chat-pending{position:absolute;left:0;right:0;bottom:100%;display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--paper);border-top:1px solid var(--line);font-size:13px;color:var(--ink-2)}
 .chat-pending[hidden]{display:none}
 label.rs-row,.field label.rs-row{display:flex;font-weight:400;margin:0;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
 .rs-row input{width:20px;height:20px;margin-top:2px;flex:none;accent-color:var(--neg)}
 .rs-row .grow{flex:1;min-width:0;line-height:1.4}.rs-row .s{display:block;font-size:12.5px;color:var(--ink-2)}
 .rs-row.small{padding:8px 0 8px 12px;border-top:0}
@@ -713,7 +714,8 @@ function viewHome() {
     ${recent.length ? `<div class="panel flush">${recent.map(txRow).join('')}</div>` : `<div class="panel empty"><strong>Belum ada transaksi</strong>Mulai dari pemasukan terbesarmu, misalnya gaji.<br><button class="btn" data-act="fab">Catat transaksi</button></div>`}
   </section>`;
 
-  return hero + stats + catHtml + flow + accHtml + ef + recHtml;
+  const exp = `<div class="btns" style="margin-top:18px"><button class="btn ghost block" data-act="export">Ekspor laporan (PDF / Excel)</button></div>`;
+  return hero + stats + catHtml + flow + accHtml + ef + recHtml + exp;
 }
 
 function barPath(x, y, w, h, r) {
@@ -1408,6 +1410,349 @@ function importSheet(mi) {
   });
 }
 
+/* ================= Ekspor laporan (PDF & Excel) =================
+   Laporan dibuat langsung di HP dari data aplikasi. Pustaka disimpan di folder lib/ aplikasi ini. */
+function loadScript(src) {
+  return new Promise((ok, no) => {
+    if (document.querySelector(`script[data-src="${src}"]`)) return ok();
+    const s = document.createElement('script'); s.src = src; s.dataset.src = src;
+    s.onload = () => ok(); s.onerror = () => no(new Error('Komponen laporan tidak bisa dimuat. Periksa koneksi internet lalu coba lagi.'));
+    document.head.appendChild(s);
+  });
+}
+const sumBy = (l, f) => l.reduce((a, x) => a + f(x), 0);
+
+/* ---------- Data & analisis ---------- */
+function reportData(kind, key) {
+  const name = S.userName || 'Admin';
+  if (kind === 'month') {
+    const m = key, pm = addMonth(m, -1), t = totals(m), tp = totals(pm), [a, b] = periodRange(m);
+    const tx = S.tx.filter(x => inMonth(x, m)).sort((x, y) => (x.tanggal + x.dibuat).localeCompare(y.tanggal + y.dibuat));
+    const exp = tx.filter(x => !isIncome(x)), inc = tx.filter(x => isIncome(x) && x.kategori !== OPENING);
+    const cat = expByCat(m), catPrev = expByCat(pm), bm = budgetMap(m);
+    const cats = Object.keys(Object.assign({}, cat, bm)).map(k => ({ k, v: cat[k] || 0, prev: catPrev[k] || 0, bud: bm[k] || 0 })).sort((x, y) => y.v - x.v || y.bud - x.bud);
+    const incCat = {}; inc.forEach(x => { incCat[x.kategori] = (incCat[x.kategori] || 0) + x.jumlah; });
+    const acc = {}; tx.forEach(x => { const o = acc[x.akun || '-'] = acc[x.akun || '-'] || { inc: 0, exp: 0 }; if (isIncome(x)) o.inc += x.jumlah; else o.exp += x.jumlah; });
+    const days = []; for (let d = a; d <= b; d = ymd(new Date(new Date(d + 'T00:00:00').getTime() + 864e5))) days.push({ d, v: sumBy(exp.filter(x => x.tanggal === d), x => x.jumlah) });
+    const top = exp.slice().sort((x, y) => y.jumlah - x.jumlah).slice(0, 10);
+    return { kind, key, name, title: `Laporan Keuangan Bulanan`, sub: `Periode ${monthLabel(m)} (${dateShort(a)} – ${dateShort(b)})`, t, tp, prevLabel: monthLabel(pm), tx, cats, incCat, acc, days, top, analysis: analyzeMonth(m, t, tp, cats, exp, days, top) };
+  }
+  const Y = +key, months = Array.from({ length: 12 }, (_, i) => `${Y}-${pad(i + 1)}`);
+  const rows = months.map(m => { const t = totals(m); return { m, label: MONTHS[+m.slice(5) - 1], inc: t.inc, exp: t.exp, net: t.net }; });
+  const tx = S.tx.filter(x => months.some(m => inMonth(x, m)));
+  const cat = {}; tx.filter(x => !isIncome(x)).forEach(x => { cat[x.kategori] = (cat[x.kategori] || 0) + x.jumlah; });
+  const cats = Object.entries(cat).map(([k, v]) => ({ k, v })).sort((x, y) => y.v - x.v);
+  const incCat = {}; tx.filter(x => isIncome(x) && x.kategori !== OPENING).forEach(x => { incCat[x.kategori] = (incCat[x.kategori] || 0) + x.jumlah; });
+  const t = { inc: sumBy(rows, r => r.inc), exp: sumBy(rows, r => r.exp) }; t.net = t.inc - t.exp;
+  const prevT = (() => { const r = Array.from({ length: 12 }, (_, i) => totals(`${Y - 1}-${pad(i + 1)}`)); const o = { inc: sumBy(r, x => x.inc), exp: sumBy(r, x => x.exp) }; o.net = o.inc - o.exp; return o; })();
+  const acc = {}; tx.forEach(x => { const o = acc[x.akun || '-'] = acc[x.akun || '-'] || { inc: 0, exp: 0 }; if (isIncome(x)) o.inc += x.jumlah; else o.exp += x.jumlah; });
+  const top = tx.filter(x => !isIncome(x)).sort((x, y) => y.jumlah - x.jumlah).slice(0, 10);
+  return { kind, key, name, title: 'Laporan Keuangan Tahunan', sub: `Tahun ${Y} (periode gajian Januari–Desember)`, t, tp: prevT, prevLabel: String(Y - 1), tx, rows, cats, incCat, acc, top, analysis: analyzeYear(Y, rows, t, prevT, cats) };
+}
+const changeTxt = (now, before) => { if (!before) return ''; const r = (now - before) / before; return Math.abs(r) < .005 ? 'tetap' : `${r >= 0 ? 'naik' : 'turun'} ${pct(Math.abs(r))}`; };
+function ratingSave(r) { return r >= .2 ? 'sangat baik (di atas 20%)' : r >= .1 ? 'cukup (10–20%)' : r > 0 ? 'masih rendah (di bawah 10%)' : 'defisit: pengeluaran melebihi pemasukan'; }
+function split503020(catTotals, inc) {
+  let needs = 0, wants = 0, save = 0;
+  Object.entries(catTotals).forEach(([k, v]) => { if (k === SAVE_CAT || /tabungan|investasi/i.test(k)) save += v; else if (NEEDS.includes(k)) needs += v; else wants += v; });
+  return { needs, wants, save, inc };
+}
+function analyzeMonth(m, t, tp, cats, exp, days, top) {
+  const A = [], S2 = [];
+  if (!t.inc && !t.exp) return { points: ['Belum ada transaksi di periode ini.'], tips: [] };
+  const sr = t.inc ? t.net / t.inc : -1;
+  A.push(t.inc ? `Pemasukan ${rp(t.inc)}, pengeluaran ${rp(t.exp)}, sisa ${rp(t.net)}. Tingkat menabung ${pct(Math.max(sr, -9), 1)}: ${ratingSave(sr)}.` : `Belum ada pemasukan tercatat; pengeluaran ${rp(t.exp)}.`);
+  if (tp.exp) A.push(`Dibanding periode sebelumnya, pengeluaran ${changeTxt(t.exp, tp.exp)} (${rp(tp.exp)} → ${rp(t.exp)})${tp.inc && t.inc ? ` dan pemasukan ${changeTxt(t.inc, tp.inc)}` : ''}.`);
+  const spent = cats.filter(c => c.v > 0);
+  if (spent.length) {
+    const t3 = spent.slice(0, 3).map(c => `${c.k} ${rp(c.v)} (${pct(c.v / t.exp)})`).join(', ');
+    A.push(`Pengeluaran terbesar: ${t3}.`);
+    if (spent[0].v / t.exp > .4) S2.push(`${spent[0].k} menyerap ${pct(spent[0].v / t.exp)} dari pengeluaran. Coba pecah jadi beberapa pos agar lebih mudah dikendalikan, atau cari pos yang bisa dikurangi.`);
+    const up = spent.filter(c => c.prev > 0 && c.v > c.prev * 1.3 && c.v - c.prev > 50000).sort((x, y) => (y.v - y.prev) - (x.v - x.prev))[0];
+    if (up) A.push(`Kenaikan terbesar ada di ${up.k}: ${rp(up.prev)} → ${rp(up.v)}.`);
+  }
+  const over = cats.filter(c => c.bud > 0 && c.v > c.bud && c.k !== SAVE_CAT), near = cats.filter(c => c.bud > 0 && c.v <= c.bud && c.v >= c.bud * .9 && c.k !== SAVE_CAT);
+  const budTot = sumBy(cats, c => c.bud);
+  if (budTot) {
+    A.push(`Anggaran: terpakai ${rp(sumBy(cats.filter(c => c.bud), c => c.v))} dari ${rp(budTot)}. ${over.length ? `Melewati batas: ${over.map(c => `${c.k} (lewat ${rp(c.v - c.bud)})`).join(', ')}.` : 'Tidak ada kategori yang melewati batas.'}${near.length ? ` Hampir habis: ${near.map(c => c.k).join(', ')}.` : ''}`);
+    if (over.length) S2.push(`Naikkan batas ${over[0].k} bila memang kebutuhan rutin, atau tahan belanja di kategori ini periode depan.`);
+    const noBud = cats.filter(c => !c.bud && c.v > 0).sort((x, y) => y.v - x.v);
+    if (noBud.length && noBud[0].v > t.exp * .1) S2.push(`${noBud[0].k} (${rp(noBud[0].v)}) belum punya anggaran. Tambahkan batasnya supaya terpantau.`);
+  } else S2.push('Belum ada anggaran. Atur batas per kategori di tab Anggaran agar pengeluaran lebih terkendali.');
+  const active = days.filter(d => d.v > 0);
+  if (active.length) {
+    const avg = t.exp / days.length, peak = days.slice().sort((x, y) => y.v - x.v)[0];
+    A.push(`Rata-rata pengeluaran ${rp(avg)} per hari; hari paling boros ${dateShort(peak.d)} (${rp(peak.v)}).`);
+  }
+  if (top[0]) A.push(`Transaksi terbesar: ${top[0].kategori}${top[0].catatan ? ' – ' + top[0].catatan : ''} ${rp(top[0].jumlah)} (${dateShort(top[0].tanggal)}).`);
+  if (t.inc) {
+    const c = {}; cats.forEach(x => { if (x.v) c[x.k] = x.v; });
+    const s = split503020(c, t.inc);
+    A.push(`Pedoman 50/30/20: kebutuhan ${pct(s.needs / t.inc)} (ideal ≤50%), keinginan ${pct(s.wants / t.inc)} (≤30%), tabungan & investasi ${pct(s.save / t.inc)} (≥20%).`);
+    if (s.wants / t.inc > .3) S2.push(`Pengeluaran keinginan ${pct(s.wants / t.inc)} dari pemasukan. Menurunkannya ke 30% menghemat sekitar ${rp(s.wants - t.inc * .3)} per bulan.`);
+    if (s.save / t.inc < .2 && sr < .2) S2.push(`Sisihkan tabungan di awal periode (setelah gajian), target ${rp(t.inc * .2)} atau 20% pemasukan.`);
+  }
+  if (sr < 0) S2.unshift('Periode ini defisit. Prioritaskan menutup selisih dari pos keinginan sebelum memakai tabungan.');
+  if (!S2.length) S2.push('Keuanganmu periode ini sehat. Pertahankan, dan pertimbangkan menambah porsi investasi.');
+  return { points: A, tips: S2.slice(0, 4) };
+}
+function analyzeYear(Y, rows, t, tp, cats) {
+  const A = [], S2 = [], act = rows.filter(r => r.inc || r.exp);
+  if (!act.length) return { points: [`Belum ada transaksi di tahun ${Y}.`], tips: [] };
+  const sr = t.inc ? t.net / t.inc : -1;
+  A.push(`Sepanjang ${Y}: pemasukan ${rp(t.inc)}, pengeluaran ${rp(t.exp)}, sisa ${rp(t.net)}. Tingkat menabung ${pct(Math.max(sr, -9), 1)}: ${ratingSave(sr)}.`);
+  if (tp.exp) A.push(`Dibanding ${Y - 1}, pengeluaran ${changeTxt(t.exp, tp.exp)}${tp.inc && t.inc ? ` dan pemasukan ${changeTxt(t.inc, tp.inc)}` : ''}.`);
+  const avgE = t.exp / act.length, avgN = t.net / act.length;
+  A.push(`Rata-rata per bulan (${act.length} bulan berdata): pengeluaran ${rp(avgE)}, sisa ${rp(avgN)}.`);
+  const hi = act.slice().sort((x, y) => y.exp - x.exp)[0], lo = act.slice().sort((x, y) => x.exp - y.exp)[0];
+  A.push(`Bulan paling boros: ${hi.label} (${rp(hi.exp)}). Paling hemat: ${lo.label} (${rp(lo.exp)}).`);
+  const def = act.filter(r => r.net < 0);
+  if (def.length) A.push(`${def.length} bulan defisit: ${def.map(r => r.label).join(', ')}.`);
+  if (cats.length) A.push(`Kategori terbesar setahun: ${cats.slice(0, 3).map(c => `${c.k} ${rp(c.v)} (${pct(c.v / t.exp)})`).join(', ')}.`);
+  const h1 = act.filter(r => +r.m.slice(5) <= 6), h2 = act.filter(r => +r.m.slice(5) > 6);
+  if (h1.length && h2.length) { const a1 = sumBy(h1, r => r.exp) / h1.length, a2 = sumBy(h2, r => r.exp) / h2.length; A.push(`Rata-rata pengeluaran semester 2 ${changeTxt(a2, a1)} dibanding semester 1 (${rp(a1)} → ${rp(a2)} per bulan).`); }
+  if (t.inc) {
+    const c = {}; cats.forEach(x => { c[x.k] = x.v; }); const s = split503020(c, t.inc);
+    A.push(`Pedoman 50/30/20 (setahun): kebutuhan ${pct(s.needs / t.inc)}, keinginan ${pct(s.wants / t.inc)}, tabungan & investasi ${pct(s.save / t.inc)}.`);
+    if (s.wants / t.inc > .3) S2.push(`Porsi keinginan ${pct(s.wants / t.inc)}. Menurunkannya ke 30% bisa menambah tabungan sekitar ${rp((s.wants - t.inc * .3))} per tahun.`);
+  }
+  if (sr < .2) S2.push(`Target tahun depan: sisihkan minimal 20% pemasukan (${rp(t.inc / Math.max(1, act.length) * .2)} per bulan) tepat setelah gajian.`);
+  if (def.length) S2.push(`Bulan defisit biasanya karena pengeluaran besar tak terduga. Siapkan dana darurat sekitar ${rp(avgE * 6)} (6× pengeluaran bulanan).`);
+  if (cats[0] && cats[0].v / t.exp > .35) S2.push(`${cats[0].k} adalah pos terbesar (${pct(cats[0].v / t.exp)}). Penghematan 10% di sini setara ${rp(cats[0].v * .1)} per tahun.`);
+  if (!S2.length) S2.push('Keuangan tahun ini sehat. Pertimbangkan menaikkan target investasi tahun depan.');
+  return { points: A, tips: S2.slice(0, 4) };
+}
+
+/* ---------- Grafik (canvas → gambar untuk PDF) ---------- */
+const RC = { brand: '#0e6b57', inc: '#2e9e6b', exp: '#e0663a', grid: '#e3e8e6', ink: '#1d2b27', ink2: '#5d6b66', pal: ['#0e6b57', '#e0663a', '#3d7fd9', '#d9a400', '#8a5cc7', '#2e9e6b', '#c94f7c', '#6b7d78'] };
+function chartCanvas(w, h) { const c = document.createElement('canvas'); c.width = w * 2; c.height = h * 2; const g = c.getContext('2d'); g.scale(2, 2); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.font = '11px Helvetica, Arial, sans-serif'; return [c, g]; }
+const shortAxis = v => v >= 1e9 ? dec(v / 1e9, 1) + ' M' : v >= 1e6 ? dec(v / 1e6, v >= 1e7 ? 0 : 1) + ' jt' : v >= 1e3 ? dec(v / 1e3, 0) + ' rb' : String(Math.round(v));
+function rNiceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
+function drawColumns(labels, series, w = 520, h = 230) {
+  const [c, g] = chartCanvas(w, h), L = 46, R = 10, T = series.length > 1 ? 26 : 10, B = 30, pw = w - L - R, ph = h - T - B;
+  const max = rNiceMax(Math.max(1, ...series.flatMap(s => s.values)));
+  g.strokeStyle = RC.grid; g.fillStyle = RC.ink2; g.textAlign = 'right'; g.textBaseline = 'middle';
+  for (let i = 0; i <= 4; i++) { const y = T + ph - ph * i / 4; g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke(); g.fillText(shortAxis(max * i / 4), L - 6, y); }
+  const n = labels.length, gw = pw / n, bw = Math.max(2, Math.min(22, (gw * .72) / series.length));
+  series.forEach((s, si) => { g.fillStyle = s.color; s.values.forEach((v, i) => { const bh = ph * v / max, x = L + gw * i + (gw - bw * series.length) / 2 + bw * si; if (bh > 0) g.fillRect(x, T + ph - bh, bw - 1, bh); }); });
+  g.fillStyle = RC.ink2; g.textAlign = 'center'; g.textBaseline = 'top';
+  const every = Math.ceil(n / 16); labels.forEach((l, i) => { if (i % every === 0) g.fillText(l, L + gw * i + gw / 2, T + ph + 6); });
+  if (series.length > 1) { let x = L; g.textAlign = 'left'; g.textBaseline = 'middle'; series.forEach(s => { g.fillStyle = s.color; g.fillRect(x, 8, 10, 10); g.fillStyle = RC.ink; g.fillText(s.name, x + 14, 13); x += g.measureText(s.name).width + 34; }); }
+  return c.toDataURL('image/jpeg', 0.92);
+}
+function drawHBars(items, total, w = 520) {
+  const rows = items.slice(0, 8), h = 18 + rows.length * 26, [c, g] = chartCanvas(w, h), L = 150, R = 120, pw = w - L - R;
+  const max = Math.max(1, ...rows.map(r => r.v));
+  rows.forEach((r, i) => {
+    const y = 10 + i * 26;
+    g.fillStyle = RC.ink; g.textAlign = 'right'; g.textBaseline = 'middle';
+    let lab = r.k; while (g.measureText(lab).width > L - 10 && lab.length > 3) lab = lab.slice(0, -2); if (lab !== r.k) lab += '…';
+    g.fillText(lab, L - 8, y + 8);
+    g.fillStyle = '#eef2f0'; g.fillRect(L, y + 2, pw, 12);
+    g.fillStyle = RC.pal[i % RC.pal.length]; g.fillRect(L, y + 2, Math.max(2, pw * r.v / max), 12);
+    g.fillStyle = RC.ink2; g.textAlign = 'left'; g.fillText(`${shortAxis(r.v)}  ${total ? pct(r.v / total) : ''}`, L + pw + 8, y + 8);
+  });
+  return { img: c.toDataURL('image/jpeg', 0.92), h };
+}
+
+/* ---------- PDF ---------- */
+const pdfTxt = s => String(s == null ? '' : s).replace(/[−]/g, '-').replace(/[→]/g, '->').replace(/[≤]/g, '<=').replace(/[≥]/g, '>=').replace(/[^\x00-\xFF–—…‘’“”•]/g, '');
+async function buildPdf(R) {
+  await loadScript('lib/jspdf.umd.min.js'); await loadScript('lib/jspdf.plugin.autotable.min.js');
+  const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 40;
+  const brand = [14, 107, 87];
+  doc.setFillColor(...brand); doc.rect(0, 0, W, 86, 'F');
+  doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.text(pdfTxt(R.title), M, 40);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.text(pdfTxt(`${R.sub}  |  ${R.name}`), M, 60);
+  doc.setFontSize(8.5); doc.text(pdfTxt(`Dibuat ${dateShort(today())} dengan Finansialku`), M, 75);
+  let y = 108;
+  // kartu ringkasan
+  const kp = [['Pemasukan', R.t.inc], ['Pengeluaran', R.t.exp], ['Sisa', R.t.net], ['Tingkat menabung', null]];
+  const bw = (W - M * 2 - 30) / 4;
+  kp.forEach(([l, v], i) => {
+    const x = M + i * (bw + 10); doc.setFillColor(238, 245, 242); doc.roundedRect(x, y, bw, 52, 6, 6, 'F');
+    doc.setTextColor(93, 107, 102); doc.setFontSize(8.5); doc.text(l, x + 10, y + 17);
+    doc.setTextColor(v !== null && v < 0 ? 201 : 29, v !== null && v < 0 ? 60 : 43, v !== null && v < 0 ? 61 : 39); doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5);
+    doc.text(pdfTxt(v === null ? (R.t.inc ? pct(R.t.net / R.t.inc, 1) : '-') : rp(v)), x + 10, y + 38); doc.setFont('helvetica', 'normal');
+  });
+  y += 70;
+  const head = (txt) => { if (y > H - 120) { doc.addPage(); y = 50; } doc.setTextColor(29, 43, 39); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(pdfTxt(txt), M, y); doc.setFont('helvetica', 'normal'); y += 10; };
+  const img = (data, hpt) => { if (y + hpt > H - 50) { doc.addPage(); y = 50; } doc.addImage(data, 'JPEG', M, y, W - M * 2, hpt); y += hpt + 14; };
+  const table = (h, body, opts = {}) => { doc.autoTable(Object.assign({ startY: y, head: [h.map(pdfTxt)], body: body.map(r => r.map(pdfTxt)), margin: { left: M, right: M }, styles: { fontSize: 8.5, cellPadding: 4 }, headStyles: { fillColor: brand, textColor: 255 }, alternateRowStyles: { fillColor: [246, 249, 248] } }, opts)); y = doc.lastAutoTable.finalY + 18; };
+  // grafik utama
+  const cw = W - M * 2;
+  if (R.kind === 'year') {
+    head('Pemasukan dan pengeluaran per bulan');
+    img(drawColumns(R.rows.map(r => r.label.slice(0, 3)), [{ name: 'Pemasukan', color: RC.inc, values: R.rows.map(r => r.inc) }, { name: 'Pengeluaran', color: RC.exp, values: R.rows.map(r => r.exp) }]), cw * 230 / 520);
+  } else if (R.days.some(d => d.v)) {
+    head('Pengeluaran harian');
+    img(drawColumns(R.days.map(d => String(+d.d.slice(8))), [{ name: 'Pengeluaran', color: RC.exp, values: R.days.map(d => d.v) }]), cw * 230 / 520);
+  }
+  const spent = R.cats.filter(c => c.v > 0);
+  if (spent.length) { head('Pengeluaran per kategori'); const hb = drawHBars(spent, R.t.exp); img(hb.img, cw * hb.h / 520); }
+  // analisis
+  head('Analisis');
+  doc.setFontSize(9.5); doc.setTextColor(29, 43, 39);
+  const bullets = (list, title) => {
+    if (title) { doc.setFont('helvetica', 'bold'); doc.text(pdfTxt(title), M, y + 4); doc.setFont('helvetica', 'normal'); y += 16; }
+    list.forEach(p => { const lines = doc.splitTextToSize(pdfTxt(p), W - M * 2 - 14); if (y + lines.length * 12 > H - 50) { doc.addPage(); y = 50; } doc.text('•', M, y + 4); doc.text(lines, M + 12, y + 4); y += lines.length * 12 + 5; });
+  };
+  y += 4; bullets(R.analysis.points); if (R.analysis.tips.length) { y += 6; bullets(R.analysis.tips, 'Saran'); } y += 10;
+  // tabel
+  if (R.kind === 'year') {
+    head('Ringkasan per bulan');
+    table(['Bulan', 'Pemasukan', 'Pengeluaran', 'Sisa', 'Menabung'], R.rows.map(r => [r.label, rp(r.inc), rp(r.exp), rp(r.net), r.inc ? pct(r.net / r.inc) : '-']).concat([['Total', rp(R.t.inc), rp(R.t.exp), rp(R.t.net), R.t.inc ? pct(R.t.net / R.t.inc) : '-']]), { columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } }, didParseCell: d => { if (d.section === 'body' && d.row.index === 12) d.cell.styles.fontStyle = 'bold'; } });
+    head('Pengeluaran per kategori');
+    table(['Kategori', 'Jumlah', 'Porsi', 'Rata-rata/bulan'], R.cats.map(c => [c.k, rp(c.v), pct(c.v / R.t.exp, 1), rp(c.v / Math.max(1, R.rows.filter(r => r.inc || r.exp).length))]), { columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } } });
+  } else {
+    head('Pengeluaran per kategori & anggaran');
+    table(['Kategori', 'Terpakai', 'Porsi', 'Anggaran', 'Sisa', 'Periode lalu'], R.cats.map(c => [c.k, rp(c.v), R.t.exp ? pct(c.v / R.t.exp, 1) : '-', c.bud ? rp(c.bud) : '-', c.bud ? rp(c.bud - c.v) : '-', rp(c.prev)]), { columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' } }, didParseCell: d => { const c = R.cats[d.row.index]; if (d.section === 'body' && d.column.index === 4 && c && c.bud && c.v > c.bud) d.cell.styles.textColor = [201, 60, 61]; } });
+  }
+  if (Object.keys(R.incCat).length) { head('Pemasukan per kategori'); table(['Kategori', 'Jumlah', 'Porsi'], Object.entries(R.incCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, rp(v), R.t.inc ? pct(v / R.t.inc, 1) : '-']), { columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } } }); }
+  head('Per akun'); table(['Akun', 'Masuk', 'Keluar', 'Selisih'], Object.entries(R.acc).map(([k, o]) => [k, rp(o.inc), rp(o.exp), rp(o.inc - o.exp)]), { columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } } });
+  if (R.top.length) { head('10 pengeluaran terbesar'); table(['Tanggal', 'Kategori', 'Catatan', 'Jumlah'], R.top.map(x => [dateShort(x.tanggal), x.kategori, x.catatan || '', rp(x.jumlah)]), { columnStyles: { 3: { halign: 'right' } } }); }
+  if (R.kind === 'month' && R.tx.length) { head(`Semua transaksi (${R.tx.length})`); table(['Tanggal', 'Jenis', 'Kategori', 'Akun', 'Catatan', 'Jumlah'], R.tx.map(x => [dateShort(x.tanggal), x.jenis, x.kategori, x.akun, x.catatan || '', (isIncome(x) ? '+' : '-') + rp(x.jumlah)]), { styles: { fontSize: 7.5, cellPadding: 3 }, columnStyles: { 5: { halign: 'right' } } }); }
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(8); doc.setTextColor(140); doc.text(pdfTxt(`${R.title} – ${R.sub}`), M, H - 22); doc.text(`Halaman ${i} dari ${n}`, W - M, H - 22, { align: 'right' }); }
+  return doc.output('blob');
+}
+
+/* ---------- Excel (.xlsx dengan grafik bawaan Excel) ---------- */
+const xEsc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+const colName = i => { let s = ''; i++; while (i) { const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); } return s; };
+// gaya sel: 0 biasa, 1 tebal, 2 judul, 3 kepala tabel, 4 uang, 5 uang tebal, 6 persen, 7 teks panjang, 8 subjudul abu
+const XS = { b: 1, title: 2, head: 3, money: 4, moneyB: 5, pct: 6, wrap: 7, muted: 8 };
+function xlsxStyles() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="&quot;Rp&quot; #,##0;[Red]&quot;-Rp&quot; #,##0"/><numFmt numFmtId="165" formatCode="0.0%"/></numFmts><fonts count="5"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FF0E6B57"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF5D6B66"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0E6B57"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="9"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="3" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf><xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+}
+function xlsxSheet(sh, drawRid) {
+  const rows = sh.rows.map((r, ri) => `<row r="${ri + 1}">${r.map((c, ci) => {
+    if (c === null || c === undefined || c === '') return '';
+    const o = typeof c === 'object' ? c : { v: c }, ref = colName(ci) + (ri + 1), s = o.s ? ` s="${XS[o.s] || 0}"` : '';
+    return typeof o.v === 'number' && isFinite(o.v) ? `<c r="${ref}"${s}><v>${o.v}</v></c>` : `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${xEsc(o.v)}</t></is></c>`;
+  }).join('')}</row>`).join('');
+  const cols = sh.cols ? `<cols>${sh.cols.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` : '';
+  const merges = sh.merges && sh.merges.length ? `<mergeCells count="${sh.merges.length}">${sh.merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : '';
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0"${sh.freeze ? '><pane ySplit="' + sh.freeze + '" topLeftCell="A' + (sh.freeze + 1) + '" activePane="bottomLeft" state="frozen"/></sheetView>' : '/>'}</sheetViews><sheetFormatPr defaultRowHeight="15"/>${cols}<sheetData>${rows}</sheetData>${merges}<pageMargins left="0.5" right="0.5" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>${drawRid ? `<drawing r:id="${drawRid}"/>` : ''}</worksheet>`;
+}
+const A_NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"';
+function xRef(sheet, col, r1, r2) { return `'${sheet.replace(/'/g, "''")}'!$${colName(col)}$${r1}:$${colName(col)}$${r2}`; }
+function xStrCache(vals) { return `<c:strCache><c:ptCount val="${vals.length}"/>${vals.map((v, i) => `<c:pt idx="${i}"><c:v>${xEsc(v)}</c:v></c:pt>`).join('')}</c:strCache>`; }
+function xNumCache(vals) { return `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${vals.length}"/>${vals.map((v, i) => `<c:pt idx="${i}"><c:v>${+v || 0}</c:v></c:pt>`).join('')}</c:numCache>`; }
+function xlsxChart(ch) {
+  const title = `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1200" b="1"/></a:pPr><a:r><a:rPr lang="id-ID" sz="1200" b="1"/><a:t>${xEsc(ch.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>`;
+  const cat = `<c:cat><c:strRef><c:f>${xRef(ch.sheet, ch.catCol, ch.r1, ch.r2)}</c:f>${xStrCache(ch.labels)}</c:strRef></c:cat>`;
+  const ser = ch.series.map((s, i) => `<c:ser><c:idx val="${i}"/><c:order val="${i}"/><c:tx><c:v>${xEsc(s.name)}</c:v></c:tx>${ch.type === 'pie' ? '' : `<c:spPr><a:solidFill><a:srgbClr val="${s.color.slice(1)}"/></a:solidFill></c:spPr><c:invertIfNegative val="0"/>`}${ch.type === 'pie' ? ch.labels.map((_, k) => `<c:dPt><c:idx val="${k}"/><c:bubble3D val="0"/><c:spPr><a:solidFill><a:srgbClr val="${RC.pal[k % RC.pal.length].slice(1)}"/></a:solidFill></c:spPr></c:dPt>`).join('') + '<c:dLbls><c:numFmt formatCode="0%" sourceLinked="0"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr><c:showLegendKey val="0"/><c:showVal val="0"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="1"/><c:showBubbleSize val="0"/><c:showLeaderLines val="1"/></c:dLbls>' : ''}${cat}<c:val><c:numRef><c:f>${xRef(ch.sheet, s.col, ch.r1, ch.r2)}</c:f>${xNumCache(s.values)}</c:numRef></c:val></c:ser>`).join('');
+  const plot = ch.type === 'pie'
+    ? `<c:pieChart><c:varyColors val="1"/>${ser}<c:firstSliceAng val="0"/></c:pieChart>`
+    : `<c:barChart><c:barDir val="${ch.type === 'barH' ? 'bar' : 'col'}"/><c:grouping val="clustered"/><c:varyColors val="0"/>${ser}<c:gapWidth val="60"/><c:axId val="111"/><c:axId val="222"/></c:barChart><c:catAx><c:axId val="111"/><c:scaling><c:orientation val="${ch.type === 'barH' ? 'maxMin' : 'minMax'}"/></c:scaling><c:delete val="0"/><c:axPos val="${ch.type === 'barH' ? 'l' : 'b'}"/><c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${ch.type === 'barH' ? 'b' : 'l'}"/><c:majorGridlines><c:spPr><a:ln><a:solidFill><a:srgbClr val="E3E8E6"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode="#,##0" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="111"/><c:crosses val="${ch.type === 'barH' ? 'max' : 'autoZero'}"/><c:crossBetween val="between"/></c:valAx>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" ${A_NS} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart>${title}<c:plotArea><c:layout/>${plot}</c:plotArea><c:legend><c:legendPos val="${ch.type === 'pie' ? 'r' : 'b'}"/><c:overlay val="0"/></c:legend><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
+}
+function xlsxDrawing(charts) {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ${A_NS}>${charts.map((ch, i) => `<xdr:twoCellAnchor><xdr:from><xdr:col>${ch.at[0]}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${ch.at[1]}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>${ch.at[0] + ch.size[0]}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${ch.at[1] + ch.size[1]}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${i + 2}" name="Grafik ${i + 1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId${i + 1}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`).join('')}</xdr:wsDr>`;
+}
+async function writeXlsx(sheets) {
+  await loadScript('lib/jszip.min.js');
+  const zip = new window.JSZip(), REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  let chartNo = 0, drawNo = 0; const ct = [];
+  sheets.forEach((sh, i) => {
+    let rid = '';
+    if (sh.charts && sh.charts.length) {
+      drawNo++; rid = 'rId1';
+      zip.file(`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/drawing" Target="../drawings/drawing${drawNo}.xml"/></Relationships>`);
+      zip.file(`xl/drawings/drawing${drawNo}.xml`, xlsxDrawing(sh.charts));
+      ct.push(`<Override PartName="/xl/drawings/drawing${drawNo}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`);
+      const rels = sh.charts.map((ch, k) => { chartNo++; zip.file(`xl/charts/chart${chartNo}.xml`, xlsxChart(ch)); ct.push(`<Override PartName="/xl/charts/chart${chartNo}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`); return `<Relationship Id="rId${k + 1}" Type="${REL}/chart" Target="../charts/chart${chartNo}.xml"/>`; }).join('');
+      zip.file(`xl/drawings/_rels/drawing${drawNo}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`);
+    }
+    zip.file(`xl/worksheets/sheet${i + 1}.xml`, xlsxSheet(sh, rid));
+    ct.push(`<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`);
+  });
+  zip.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${REL}"><bookViews><workbookView activeTab="0"/></bookViews><sheets>${sheets.map((sh, i) => `<sheet name="${xEsc(sh.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`);
+  zip.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${REL}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="${REL}/styles" Target="styles.xml"/></Relationships>`);
+  zip.file('xl/styles.xml', xlsxStyles());
+  zip.file('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${ct.join('')}</Types>`);
+  return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', compression: 'DEFLATE' });
+}
+async function buildXlsx(R) {
+  const H = s => ({ v: s, s: 'head' }), M = v => ({ v: Math.round(v), s: 'money' }), MB = v => ({ v: Math.round(v), s: 'moneyB' }), P = v => ({ v: isFinite(v) ? Math.round(v * 1000) / 1000 : 0, s: 'pct' }), B = s => ({ v: s, s: 'b' });
+  const sheets = [];
+  // Ringkasan + analisis
+  const sum = [[{ v: R.title, s: 'title' }], [{ v: `${R.sub} | ${R.name}`, s: 'muted' }], [{ v: `Dibuat ${dateShort(today())} dengan Finansialku`, s: 'muted' }], [],
+    [H('Ringkasan'), H('Jumlah'), H(R.prevLabel)],
+    [B('Pemasukan'), MB(R.t.inc), M(R.tp.inc)], [B('Pengeluaran'), MB(R.t.exp), M(R.tp.exp)], [B('Sisa'), MB(R.t.net), M(R.tp.net)],
+    [B('Tingkat menabung'), P(R.t.inc ? R.t.net / R.t.inc : 0), P(R.tp.inc ? R.tp.net / R.tp.inc : 0)], [],
+    [H('Analisis')], ...R.analysis.points.map(p => [{ v: '• ' + p, s: 'wrap' }]), [], [H('Saran')], ...R.analysis.tips.map(p => [{ v: '• ' + p, s: 'wrap' }])];
+  const mergeFrom = 11, merges = []; for (let r = mergeFrom; r <= sum.length; r++) merges.push(`A${r}:C${r}`);
+  sheets.push({ name: 'Ringkasan', rows: sum, cols: [34, 18, 18], merges });
+  // Kategori
+  const spent = R.cats.filter(c => c.v > 0);
+  const catRows = R.kind === 'month'
+    ? [[H('Kategori'), H('Terpakai'), H('Porsi'), H('Anggaran'), H('Sisa anggaran'), H('Periode lalu')], ...spent.concat(R.cats.filter(c => !c.v)).map(c => [c.k, M(c.v), P(R.t.exp ? c.v / R.t.exp : 0), c.bud ? M(c.bud) : '', c.bud ? M(c.bud - c.v) : '', M(c.prev)]), [B('Total'), MB(R.t.exp), P(1), MB(sumBy(R.cats, c => c.bud)), '', MB(sumBy(R.cats, c => c.prev))]]
+    : [[H('Kategori'), H('Jumlah'), H('Porsi'), H('Rata-rata/bulan')], ...spent.map(c => [c.k, M(c.v), P(c.v / R.t.exp), M(c.v / Math.max(1, R.rows.filter(r => r.inc || r.exp).length))]), [B('Total'), MB(R.t.exp), P(1), '']];
+  const nCat = spent.length, catCharts = nCat ? [
+    { type: 'pie', title: 'Porsi pengeluaran per kategori', sheet: 'Kategori', catCol: 0, r1: 2, r2: 1 + nCat, labels: spent.map(c => c.k), series: [{ name: 'Pengeluaran', col: 1, values: spent.map(c => c.v) }], at: [catRows[0].length + 1, 0], size: [8, 16] },
+    { type: 'barH', title: 'Pengeluaran per kategori', sheet: 'Kategori', catCol: 0, r1: 2, r2: 1 + nCat, labels: spent.map(c => c.k), series: [{ name: 'Pengeluaran', col: 1, color: RC.exp, values: spent.map(c => c.v) }], at: [catRows[0].length + 1, 17], size: [8, Math.max(12, Math.min(30, nCat + 6))] }] : [];
+  sheets.push({ name: 'Kategori', rows: catRows, cols: [30, 16, 10, 16, 16, 16], freeze: 1, charts: catCharts });
+  // Per bulan (tahunan) atau harian (bulanan)
+  if (R.kind === 'year') {
+    const rows = [[H('Bulan'), H('Pemasukan'), H('Pengeluaran'), H('Sisa'), H('Tingkat menabung')], ...R.rows.map(r => [r.label, M(r.inc), M(r.exp), M(r.net), P(r.inc ? r.net / r.inc : 0)]), [B('Total'), MB(R.t.inc), MB(R.t.exp), MB(R.t.net), P(R.t.inc ? R.t.net / R.t.inc : 0)]];
+    sheets.push({ name: 'Per Bulan', rows, cols: [16, 16, 16, 16, 16], freeze: 1, charts: [
+      { type: 'col', title: `Pemasukan vs pengeluaran ${R.key}`, sheet: 'Per Bulan', catCol: 0, r1: 2, r2: 13, labels: R.rows.map(r => r.label), series: [{ name: 'Pemasukan', col: 1, color: RC.inc, values: R.rows.map(r => r.inc) }, { name: 'Pengeluaran', col: 2, color: RC.exp, values: R.rows.map(r => r.exp) }], at: [6, 0], size: [10, 18] },
+      { type: 'col', title: 'Sisa per bulan', sheet: 'Per Bulan', catCol: 0, r1: 2, r2: 13, labels: R.rows.map(r => r.label), series: [{ name: 'Sisa', col: 3, color: RC.brand, values: R.rows.map(r => r.net) }], at: [6, 19], size: [10, 16] }] });
+  } else {
+    const rows = [[H('Tanggal'), H('Pengeluaran')], ...R.days.map(d => [dateShort(d.d), M(d.v)])];
+    sheets.push({ name: 'Harian', rows, cols: [16, 16], freeze: 1, charts: [{ type: 'col', title: 'Pengeluaran harian', sheet: 'Harian', catCol: 0, r1: 2, r2: 1 + R.days.length, labels: R.days.map(d => String(+d.d.slice(8))), series: [{ name: 'Pengeluaran', col: 1, color: RC.exp, values: R.days.map(d => d.v) }], at: [3, 0], size: [12, 18] }] });
+  }
+  sheets.push({ name: 'Per Akun', rows: [[H('Akun'), H('Masuk'), H('Keluar'), H('Selisih')], ...Object.entries(R.acc).map(([k, o]) => [k, M(o.inc), M(o.exp), M(o.inc - o.exp)])], cols: [22, 16, 16, 16], freeze: 1 });
+  sheets.push({ name: 'Transaksi', rows: [[H('Tanggal'), H('Jenis'), H('Kategori'), H('Akun'), H('Catatan'), H('Jumlah')], ...R.tx.map(x => [x.tanggal, x.jenis, x.kategori, x.akun, x.catatan || '', { v: isIncome(x) ? x.jumlah : -x.jumlah, s: 'money' }])], cols: [12, 13, 24, 16, 36, 16], freeze: 1 });
+  return writeXlsx(sheets);
+}
+
+/* ---------- Lembar ekspor ---------- */
+function reportPeriods() {
+  const set = new Set([curPeriod(), S.month]); S.tx.forEach(t => { if (t.tanggal) set.add(periodOf(t.tanggal)); });
+  return [...set].sort().reverse();
+}
+function exportSheet() {
+  const periods = reportPeriods(), years = [...new Set(periods.map(p => p.slice(0, 4)))];
+  const st = { kind: 'month', fmt: 'pdf' };
+  openSheet('Ekspor laporan', `
+    <div class="field"><span class="lbl">Jenis laporan</span><div class="seg" data-single data-group="ekind"><button type="button" data-v="month" aria-pressed="true">Bulanan</button><button type="button" data-v="year" aria-pressed="false">Tahunan</button></div></div>
+    <div class="field" id="e-mwrap"><label for="e-month">Periode</label><select class="inp" id="e-month">${periods.map(p => `<option value="${p}" ${p === S.month ? 'selected' : ''}>${monthLabel(p)} (${rangeLabel(p)})</option>`).join('')}</select></div>
+    <div class="field" id="e-ywrap" hidden><label for="e-year">Tahun</label><select class="inp" id="e-year">${years.map(y => `<option ${y === S.month.slice(0, 4) ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
+    <div class="field"><span class="lbl">Format</span><div class="seg" data-single data-group="efmt"><button type="button" data-v="pdf" aria-pressed="true">PDF</button><button type="button" data-v="xlsx" aria-pressed="false">Excel</button></div>
+      <p class="note" id="e-note"></p></div>
+    <p class="err" id="e-err"></p>
+    <div id="e-out"></div>
+    <div class="btns sticky"><button class="btn block" id="e-go">Buat laporan</button></div>`,
+  root => {
+    const note = () => { $('#e-note', root).textContent = st.fmt === 'pdf' ? 'Berisi ringkasan, grafik, analisis & saran, tabel kategori, anggaran, akun, dan daftar transaksi. Cocok untuk dibagikan atau dicetak.' : 'Berisi sheet Ringkasan & analisis, Kategori, ' + (st.kind === 'year' ? 'Per Bulan' : 'Harian') + ', Per Akun, dan Transaksi, lengkap dengan grafik Excel yang bisa diolah lagi.'; };
+    $('[data-group="ekind"]', root).addEventListener('pick', e => { st.kind = e.detail; $('#e-mwrap', root).hidden = st.kind !== 'month'; $('#e-ywrap', root).hidden = st.kind !== 'year'; note(); $('#e-out', root).innerHTML = ''; });
+    $('[data-group="efmt"]', root).addEventListener('pick', e => { st.fmt = e.detail; note(); $('#e-out', root).innerHTML = ''; });
+    note();
+    $('#e-go', root).addEventListener('click', async () => {
+      const btn = $('#e-go', root), err = $('#e-err', root); err.textContent = ''; btn.disabled = true; btn.textContent = 'Membuat laporan…';
+      try {
+        const key = st.kind === 'month' ? $('#e-month', root).value : $('#e-year', root).value;
+        const R = reportData(st.kind, key);
+        const blob = st.fmt === 'pdf' ? await buildPdf(R) : await buildXlsx(R);
+        const name = `Finansialku ${st.kind === 'month' ? 'Laporan ' + monthLabel(key) : 'Laporan Tahunan ' + key}${S.role === 'user' ? ' - ' + S.userName : ''}.${st.fmt}`.replace(/[\\/:*?"<>|]/g, '');
+        const file = new File([blob], name, { type: blob.type || (st.fmt === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') });
+        const url = URL.createObjectURL(file);
+        const canShare = navigator.canShare && navigator.canShare({ files: [file] });
+        $('#e-out', root).innerHTML = `<div class="result"><strong>${esc(name)}</strong><div class="muted" style="font-size:13px">${(blob.size / 1024).toFixed(0)} KB</div>
+          <div class="btn-row" style="margin-top:10px"><a class="btn" href="${url}" download="${esc(name)}" id="e-dl">Unduh</a>${canShare ? '<button class="btn ghost" id="e-share">Bagikan</button>' : ''}</div></div>`;
+        const sh = $('#e-share', root); if (sh) sh.onclick = () => navigator.share({ files: [file], title: name }).catch(() => { });
+        $('#e-dl', root).click();
+        toast('Laporan dibuat');
+      } catch (e) { err.textContent = e.message || String(e); }
+      btn.disabled = false; btn.textContent = 'Buat laporan';
+    });
+  });
+}
+
 /* ================= Lembar bawah (form) ================= */
 function openSheet(title, html, mount) {
   $('#sheetTitle').textContent = title;
@@ -1655,7 +2000,7 @@ function settingsSheet() {
       <div class="chips" data-list="${k}">${S.set[k].map((v, i) => `<button type="button" class="chip rm" data-i="${i}" aria-label="Hapus ${esc(v)}">${esc(v)}<i aria-hidden="true">×</i></button>`).join('')}</div>
       <div class="addrow"><input class="inp" placeholder="Tambah baru" data-add="${k}" aria-label="Tambah ${l}"><button class="btn ghost" data-addbtn="${k}">Tambah</button></div></div>`).join('')}
     <p class="note">Menghapus kategori tidak menghapus transaksi lama yang memakainya.</p>
-    <div class="btns"><button class="btn ghost block" id="s-reload">Muat ulang data</button><button class="btn danger block" id="s-unlink">Keluar dari HP ini</button></div>
+    <div class="btns"><button class="btn ghost block" id="s-export">Ekspor laporan (PDF / Excel)</button><button class="btn ghost block" id="s-reload">Muat ulang data</button><button class="btn danger block" id="s-unlink">Keluar dari HP ini</button></div>
     <div class="field" style="margin-top:24px"><span class="lbl">Reset data</span><p class="note" style="margin-top:0">Hapus pencatatan akun ${esc(S.userName || 'ini')} untuk mulai dari awal. Kamu bisa memilih bagian yang dihapus, dan salinan cadangan disimpan dulu di Google Sheet.</p>
       <div class="btns" style="margin-top:8px"><button class="btn danger block" id="s-reset">Reset data…</button></div></div>`,
   root => {
@@ -1665,6 +2010,7 @@ function settingsSheet() {
     const su = $('#s-users', root); if (su) su.addEventListener('click', usersSheet);
     $('#s-reload', root).addEventListener('click', () => { closeSheet(); load(); });
     $('#s-reset', root).addEventListener('click', resetSheet);
+    $('#s-export', root).addEventListener('click', exportSheet);
     const sc = $('#s-copy', root); if (sc) sc.addEventListener('click', () => copyText($('#s-key', root).value, admin ? 'Kunci admin disalin' : 'Kode disalin'));
     const sp = $('#s-pw', root); if (sp) sp.addEventListener('click', async () => {
       const n = $('#s-new', root).value; if (n.length < 8) return toast('Password baru minimal 8 karakter.');
@@ -1925,6 +2271,7 @@ document.addEventListener('click', e => {
   if (act === 'edit-tx') return txForm(id);
   if (act === 'txf') { S.txFilter = a.dataset.v; return render(); }
   if (act === 'budget-edit') return budgetForm();
+  if (act === 'export') return exportSheet();
   if (act === 'inv-add') return invForm();
   if (act === 'inv-open') return invOpen(id);
   if (act === 'goal-add') return goalForm();
