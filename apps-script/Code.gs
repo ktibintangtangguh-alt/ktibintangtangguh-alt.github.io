@@ -1,6 +1,6 @@
 /**
  * Finansialku — perencana keuangan pribadi
- * Backend Google Apps Script (versi 8: banyak pengguna + asisten AI DeepSeek / Gemini gratis / Claude Haiku).
+ * Backend Google Apps Script (versi 9: banyak pengguna + asisten AI DeepSeek / Gemini gratis / Claude Haiku, baca foto bukti transfer, atur anggaran lewat chat).
  *
  * Semua data disimpan di Google Sheet "Finansialku — Data" di Google Drive kamu.
  * Sheet dibuat otomatis saat aplikasi pertama kali dibuka.
@@ -13,7 +13,7 @@ const APP_NAME = 'Finansialku';
 // Kolom setiap tabel (urutan = urutan kolom di Google Sheet)
 const TABLES = {
   Transaksi: ['id', 'tanggal', 'jenis', 'kategori', 'jumlah', 'akun', 'catatan', 'dibuat'],
-  Anggaran: ['kategori', 'jumlah'],
+  Anggaran: ['kategori', 'jumlah', 'periode'], // periode kosong = berlaku setiap periode; 'YYYY-MM' = khusus periode itu
   Investasi: ['id', 'nama', 'jenis', 'modal', 'nilai', 'diperbarui', 'catatan'],
   Target: ['id', 'nama', 'target', 'terkumpul', 'tenggat', 'catatan'],
   Pengaturan: ['kunci', 'isi']
@@ -252,16 +252,25 @@ function deleteRecord(table, id) {
   });
 }
 
-/** Ganti seluruh anggaran bulanan: [{kategori, jumlah}] */
+/** Ganti seluruh anggaran: [{kategori, jumlah, periode}]. periode kosong = setiap periode, 'YYYY-MM' = khusus periode itu (jumlah 0 = tanpa batas di periode itu). */
 function saveBudgets(list) {
   return withLock_(function () {
     const sh = getSheet_(getDb_(), 'Anggaran');
+    if (sh.getRange(1, 3).getValue() !== 'periode') {           // sheet lama: tambah kolom periode
+      sh.getRange(1, 3).setValue('periode').setFontWeight('bold').setBackground('#0e6b57').setFontColor('#ffffff');
+      sh.getRange(2, 3, sh.getMaxRows() - 1, 1).setNumberFormat('@');
+    }
     const last = sh.getLastRow();
-    if (last > 1) sh.getRange(2, 1, last - 1, 2).clearContent();
+    if (last > 1) sh.getRange(2, 1, last - 1, 3).clearContent();
     const rows = (list || [])
-      .filter(function (b) { return b && b.kategori && Number(b.jumlah) > 0; })
-      .map(function (b) { return toRow_('Anggaran', b); });
-    if (rows.length) sh.getRange(2, 1, rows.length, 2).setValues(rows);
+      .filter(function (b) {
+        if (!b || !b.kategori) return false;
+        const per = String(b.periode || '');
+        if (per && !/^\d{4}-\d{2}$/.test(per)) return false;
+        return per ? Number(b.jumlah) >= 0 : Number(b.jumlah) > 0;
+      })
+      .map(function (b) { return toRow_('Anggaran', { kategori: b.kategori, jumlah: b.jumlah, periode: String(b.periode || '') }); });
+    if (rows.length) sh.getRange(2, 1, rows.length, 3).setValues(rows);
     return true;
   });
 }
@@ -505,6 +514,8 @@ const AI_SYSTEM = [
   'Format uang: Rp 1.250.000. "rb"/"ribu" = x1.000, "jt"/"juta" = x1.000.000. Contoh: 10rb = 10000, 1,5jt = 1500000.',
   'Bila pengguna menyebut pemasukan atau pengeluaran yang ingin dicatat (misalnya "beli gorengan 10rb"), panggil alat catat_transaksi. Pilih kategori dan akun HANYA dari daftar yang tersedia; bila akun tidak disebut, pakai akun pertama dalam daftar. Tanggal default hari ini; "kemarin" berarti hari sebelumnya. Bila jumlahnya tidak jelas, tanyakan dulu.',
   'Setelah memanggil alat, beri satu kalimat singkat bahwa draf siap dan pengguna tinggal menekan Simpan. Jangan bilang transaksi sudah tersimpan.',
+  'Bila pengguna ingin menambah, mengubah, atau menghapus anggaran (batas belanja per kategori), panggil alat atur_anggaran. Kategori boleh baru (misalnya "Kopi") bila pengguna memintanya; selain itu pakai nama kategori yang sudah ada. Hapus anggaran = jumlah 0. Isi "berlaku": "setiap" bila tidak disebut periode (berlaku setiap periode mulai sekarang), "ini" untuk periode berjalan saja, "depan" untuk periode/bulan depan saja, "mulai_depan" bila pengguna bilang mulai bulan depan dan seterusnya. "Bulan depan" berarti periode gajian berikutnya. Bila pengguna menyebut "tambah X" untuk kategori yang sudah punya anggaran, tanyakan dulu apakah maksudnya dinaikkan sebesar X atau diganti menjadi X, kecuali jelas dari kalimatnya. Setelahnya beri satu kalimat bahwa rencana siap diterapkan dengan tombol Terapkan.',
+  'Bila pengguna mengirim GAMBAR bukti transfer, struk, atau nota: baca nominal transaksinya (bukan sisa saldo), tanggal transaksi, nama penerima atau toko, dan sumber dana (bank/e-wallet). Panggil catat_transaksi: Pengeluaran bila uang keluar dari pengguna, Pemasukan bila uang masuk ke pengguna. Tebak kategori dari penerima/keterangan/isi struk; bila ragu pakai "Lainnya". Pilih akun dari daftar yang paling cocok dengan sumber dana; bila tidak ada yang cocok pakai akun pertama. Catatan singkat, misalnya "Transfer ke Budi" atau "Indomaret". Biaya admin yang tertulis terpisah dicatat sebagai transaksi terpisah. Bila gambar berisi beberapa transaksi, buat beberapa draf. Bila tanggal tidak terbaca pakai hari ini. Bila gambar bukan bukti transaksi atau tidak terbaca, katakan terus terang dan jangan membuat draf.',
   'Untuk saran investasi, berikan gambaran umum dan risikonya, tanpa menjanjikan hasil, dan ingatkan bahwa keputusan ada di tangan pengguna. Jangan memberi nasihat untuk aktivitas ilegal atau judi.'
 ].join('\n');
 
@@ -533,6 +544,39 @@ const AI_TOOL = {
     required: ['transaksi']
   }
 };
+
+const BUDGET_TOOL = {
+  name: 'atur_anggaran',
+  description: 'Siapkan draf perubahan anggaran (batas belanja per kategori). Pengguna akan mengonfirmasi sebelum diterapkan.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      perubahan: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            kategori: { type: 'string', description: 'Nama kategori pengeluaran' },
+            jumlah: { type: 'number', description: 'Batas baru dalam rupiah untuk satu periode; 0 = hapus anggaran kategori ini' },
+            berlaku: { type: 'string', enum: ['setiap', 'ini', 'depan', 'mulai_depan'], description: 'setiap = setiap periode mulai sekarang; ini = periode berjalan saja; depan = periode depan saja; mulai_depan = periode depan dan seterusnya' }
+          },
+          required: ['kategori', 'jumlah', 'berlaku']
+        }
+      }
+    },
+    required: ['perubahan']
+  }
+};
+const AI_TOOLS = [AI_TOOL, BUDGET_TOOL];
+
+/* Ubah skema JSON biasa ke format OpenAPI milik Gemini (tipe huruf besar) */
+function geminiSchema_(x) {
+  if (Array.isArray(x)) return x.map(geminiSchema_);
+  if (!x || typeof x !== 'object') return x;
+  const o = {};
+  Object.keys(x).forEach(function (k) { o[k] = k === 'type' ? String(x[k]).toUpperCase() : geminiSchema_(x[k]); });
+  return o;
+}
 
 function aiCfg_() {
   const p = PropertiesService.getScriptProperties();
@@ -605,11 +649,14 @@ function aiStatus() {
     reason: !c.key ? 'nokey' : (!allowed ? 'off' : ''),
     limit: admin ? AI_ADMIN_LIMIT : c.limit,
     used: used,
-    provider: c.provider
+    provider: c.provider,
+    vision: !!c.key && allowed ? (c.provider === 'claude' && c.claudeKey ? 'claude' : c.geminiKey ? 'gemini' : c.claudeKey ? 'claude' : '') : ''
   };
 }
 
-function chat(history, context) {
+const MAX_IMAGE_CHARS = 4500000; // ~3,3 MB gambar
+
+function chat(history, context, image) {
   const st = aiStatus();
   if (!st.available) throw new Error(st.reason === 'nokey' ? 'Asisten belum diaktifkan: admin perlu memasang kunci API di Pengaturan > Asisten AI.' : 'Kamu belum mendapat akses asisten AI dari admin.');
   if (st.used >= st.limit) throw new Error('Batas harian asisten tercapai (' + st.limit + ' pesan). Coba lagi besok.');
@@ -627,23 +674,38 @@ function chat(history, context) {
   if (!msgs.length || msgs[msgs.length - 1].role !== 'user') throw new Error('Pesan kosong.');
 
   const system = AI_SYSTEM + '\n\n=== DATA PENGGUNA ===\n' + String(context || '').slice(0, 12000);
-  const cfg = aiCfg_();
-  const out = cfg.provider === 'gemini' ? callGemini_(cfg, system, msgs) : cfg.provider === 'deepseek' ? callDeepSeek_(cfg, system, msgs) : callClaude_(cfg, system, msgs);
+  let cfg = aiCfg_(), provider = cfg.provider;
+  if (image) {
+    const mime = String(image.mime || ''), data = String(image.data || '');
+    if (!/^image\/(jpeg|png|webp)$/.test(mime) || !/^[A-Za-z0-9+/=]+$/.test(data.slice(0, 200))) throw new Error('Format gambar tidak didukung. Pakai JPG atau PNG.');
+    if (data.length > MAX_IMAGE_CHARS) throw new Error('Gambar terlalu besar. Coba potong atau kirim screenshot biasa.');
+    if (!st.vision) throw new Error('Membaca gambar butuh kunci Gemini (gratis). Admin bisa memasangnya di Pengaturan > Asisten AI > Gemini.');
+    provider = st.vision;                       // DeepSeek belum bisa membaca gambar: gambar dibaca oleh Gemini atau Claude
+    cfg = Object.assign({}, cfg, { key: provider === 'claude' ? cfg.claudeKey : cfg.geminiKey });
+    msgs[msgs.length - 1].image = { mime: mime, data: data };
+  }
+  const out = provider === 'gemini' ? callGemini_(cfg, system, msgs) : provider === 'deepseek' ? callDeepSeek_(cfg, system, msgs) : callClaude_(cfg, system, msgs);
 
   const cache = CacheService.getScriptCache(), used = st.used + 1;
   cache.put(aiUsageKey_(), String(used), 21600);
 
   let text = out.text;
-  const drafts = [];
-  out.calls.forEach(function (input) {
-    (input && input.transaksi || []).forEach(function (t) {
+  const drafts = [], budgets = [];
+  out.calls.forEach(function (c) {
+    const input = (c && c.input) || {};
+    if (c.name === 'catat_transaksi') (input.transaksi || []).forEach(function (t) {
       const jumlah = Math.round(Number(t.jumlah) || 0);
-      if (jumlah > 0) drafts.push({ jenis: t.jenis === 'Pemasukan' ? 'Pemasukan' : 'Pengeluaran', kategori: String(t.kategori || ''), jumlah: jumlah, akun: String(t.akun || ''), tanggal: String(t.tanggal || ''), catatan: String(t.catatan || '') });
+      if (jumlah > 0) drafts.push({ jenis: t.jenis === 'Pemasukan' ? 'Pemasukan' : 'Pengeluaran', kategori: String(t.kategori || ''), jumlah: jumlah, akun: String(t.akun || ''), tanggal: String(t.tanggal || ''), catatan: String(t.catatan || '').slice(0, 120) });
+    });
+    if (c.name === 'atur_anggaran') (input.perubahan || []).forEach(function (b) {
+      const kategori = String(b.kategori || '').trim().slice(0, 40), jumlah = Math.max(0, Math.round(Number(b.jumlah) || 0));
+      const berlaku = ['setiap', 'ini', 'depan', 'mulai_depan'].indexOf(b.berlaku) >= 0 ? b.berlaku : 'setiap';
+      if (kategori) budgets.push({ kategori: kategori, jumlah: jumlah, berlaku: berlaku });
     });
   });
-  if (!text && drafts.length) text = 'Ini drafnya. Periksa sebentar, lalu ketuk Simpan untuk mencatat.';
-  if (!text && !drafts.length) text = 'Maaf, saya belum bisa menjawab. Coba ulangi dengan kalimat lain.';
-  return { text: text.trim(), drafts: drafts, used: used, limit: st.limit };
+  if (!text && (drafts.length || budgets.length)) text = drafts.length ? 'Ini drafnya. Periksa sebentar, lalu ketuk Simpan untuk mencatat.' : 'Ini rencana anggarannya. Ketuk Terapkan bila sudah sesuai.';
+  if (!text && !drafts.length && !budgets.length) text = 'Maaf, saya belum bisa menjawab. Coba ulangi dengan kalimat lain.';
+  return { text: text.trim(), drafts: drafts, budgets: budgets, used: used, limit: st.limit, via: provider };
 }
 
 function callClaude_(cfg, system, msgs) {
@@ -651,7 +713,11 @@ function callClaude_(cfg, system, msgs) {
     method: 'post',
     contentType: 'application/json',
     headers: { 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01' },
-    payload: JSON.stringify({ model: AI_MODEL, max_tokens: 1024, system: system, messages: msgs, tools: [AI_TOOL] }),
+    payload: JSON.stringify({ model: AI_MODEL, max_tokens: 1024, system: system, tools: AI_TOOLS,
+      messages: msgs.map(function (m) {
+        if (!m.image) return { role: m.role, content: m.content };
+        return { role: m.role, content: [{ type: 'image', source: { type: 'base64', media_type: m.image.mime, data: m.image.data } }, { type: 'text', text: m.content }] };
+      }) }),
     muteHttpExceptions: true
   });
   const code = res.getResponseCode();
@@ -669,44 +735,24 @@ function callClaude_(cfg, system, msgs) {
   const calls = [];
   (j.content || []).forEach(function (b) {
     if (b.type === 'text') text += (text ? '\n' : '') + b.text;
-    if (b.type === 'tool_use' && b.name === 'catat_transaksi') calls.push(b.input);
+    if (b.type === 'tool_use') calls.push({ name: b.name, input: b.input });
   });
   return { text: text, calls: calls };
 }
 
 /* Skema alat untuk Gemini (format OpenAPI milik Google) */
 const GEMINI_TOOL = {
-  functionDeclarations: [{
-    name: AI_TOOL.name,
-    description: AI_TOOL.description,
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        transaksi: {
-          type: 'ARRAY',
-          items: {
-            type: 'OBJECT',
-            properties: {
-              jenis: { type: 'STRING', enum: ['Pengeluaran', 'Pemasukan'] },
-              kategori: { type: 'STRING', description: 'Salah satu kategori dari daftar pengguna' },
-              jumlah: { type: 'NUMBER', description: 'Jumlah dalam rupiah, bilangan bulat' },
-              akun: { type: 'STRING', description: 'Salah satu akun dari daftar pengguna' },
-              tanggal: { type: 'STRING', description: 'Format YYYY-MM-DD' },
-              catatan: { type: 'STRING', description: 'Keterangan singkat' }
-            },
-            required: ['jenis', 'kategori', 'jumlah']
-          }
-        }
-      },
-      required: ['transaksi']
-    }
-  }]
+  functionDeclarations: AI_TOOLS.map(function (t) { return { name: t.name, description: t.description, parameters: geminiSchema_(t.input_schema) }; })
 };
 
 function callGemini_(cfg, system, msgs) {
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: system }] },
-    contents: msgs.map(function (m) { return { role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }; }),
+    contents: msgs.map(function (m) {
+      const parts = [{ text: m.content }];
+      if (m.image) parts.unshift({ inlineData: { mimeType: m.image.mime, data: m.image.data } });
+      return { role: m.role === 'assistant' ? 'model' : 'user', parts: parts };
+    }),
     tools: [GEMINI_TOOL],
     generationConfig: { maxOutputTokens: 2048, temperature: 0.4 }
   });
@@ -740,7 +786,7 @@ function callGemini_(cfg, system, msgs) {
   const calls = [];
   ((cand.content && cand.content.parts) || []).forEach(function (p) {
     if (p.text && !p.thought) text += p.text;
-    if (p.functionCall && p.functionCall.name === 'catat_transaksi') calls.push(p.functionCall.args || {});
+    if (p.functionCall) calls.push({ name: p.functionCall.name, input: p.functionCall.args || {} });
   });
   return { text: text, calls: calls };
 }
@@ -751,7 +797,7 @@ function callDeepSeek_(cfg, system, msgs) {
     return JSON.stringify({
       model: model,
       messages: [{ role: 'system', content: system }].concat(msgs.map(function (m) { return { role: m.role, content: m.content }; })),
-      tools: [{ type: 'function', function: { name: AI_TOOL.name, description: AI_TOOL.description, parameters: AI_TOOL.input_schema } }],
+      tools: AI_TOOLS.map(function (t) { return { type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } }; }),
       max_tokens: 1024,
       temperature: 0.4,
       stream: false
@@ -783,10 +829,10 @@ function callDeepSeek_(cfg, system, msgs) {
   const m = ((j.choices || [])[0] || {}).message || {};
   const calls = [];
   (m.tool_calls || []).forEach(function (tc) {
-    if (!tc.function || tc.function.name !== 'catat_transaksi') return;
+    if (!tc.function) return;
     let args = tc.function.arguments;
     if (typeof args === 'string') { try { args = JSON.parse(args); } catch (e) { args = {}; } }
-    calls.push(args || {});
+    calls.push({ name: tc.function.name, input: args || {} });
   });
   return { text: String(m.content || ''), calls: calls };
 }
