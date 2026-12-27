@@ -1,6 +1,6 @@
 /**
  * Finansialku — perencana keuangan pribadi
- * Backend Google Apps Script (versi 9.2: banyak pengguna + asisten AI DeepSeek / Gemini gratis / Claude Haiku, baca foto bukti transfer, atur anggaran lewat chat).
+ * Backend Google Apps Script (versi 9.3: banyak pengguna + asisten AI DeepSeek / Gemini gratis / Claude Haiku, baca foto bukti transfer, atur anggaran lewat chat).
  *
  * Semua data disimpan di Google Sheet "Finansialku — Data" di Google Drive kamu.
  * Sheet dibuat otomatis saat aplikasi pertama kali dibuka.
@@ -55,7 +55,7 @@ function doPost(e) {
     const ctx = auth_(key);
     if (!ctx) return json_({ ok: false, auth: true, error: 'Kode akses salah atau sudah dinonaktifkan. Minta kode baru ke admin.' });
     CTX = ctx;
-    const userFns = { getAllData: getAllData, saveRecord: saveRecord, saveRecords: saveRecords, deleteRecord: deleteRecord, saveBudgets: saveBudgets, saveSettings: saveSettings, changePassword: changePassword, chat: chat, aiStatus: aiStatus };
+    const userFns = { getAllData: getAllData, saveRecord: saveRecord, saveRecords: saveRecords, deleteRecord: deleteRecord, saveBudgets: saveBudgets, saveSettings: saveSettings, resetData: resetData, changePassword: changePassword, chat: chat, aiStatus: aiStatus };
     const adminFns = { listUsers: listUsers, addUser: addUser, setUserActive: setUserActive, resetUserCode: resetUserCode, renameUser: renameUser, userSummary: userSummary, approveUser: approveUser, rejectUser: rejectUser, resetPassword: resetPassword, getAiConfig: getAiConfig, setAiConfig: setAiConfig, setUserAi: setUserAi };
     const fn = userFns[req.fn] || (ctx.role === 'admin' ? adminFns[req.fn] : null);
     if (!fn) return json_({ ok: false, error: 'Fungsi tidak dikenal atau khusus admin: ' + req.fn });
@@ -272,6 +272,53 @@ function saveBudgets(list) {
       .map(function (b) { return toRow_('Anggaran', { kategori: b.kategori, jumlah: b.jumlah, periode: String(b.periode || '') }); });
     if (rows.length) sh.getRange(2, 1, rows.length, 3).setValues(rows);
     return true;
+  });
+}
+
+/**
+ * Reset data milik akun yang sedang masuk (pengguna hanya bisa mereset datanya sendiri).
+ * o = { transaksi: bool, akun: [nama akun] (kosong = semua akun), anggaran, investasi, target, pengaturan, konfirmasi: 'RESET' }
+ * Sebelum menghapus, isi setiap tabel disalin ke sheet "Cadangan <tabel> <waktu>" agar bisa dipulihkan.
+ */
+function resetData(o) {
+  o = o || {};
+  if (o.konfirmasi !== 'RESET') throw new Error('Reset dibatalkan: konfirmasi tidak sesuai.');
+  return withLock_(function () {
+    const ss = getDb_();
+    const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH.mm');
+    const done = {}, backups = [];
+    const backup = function (name) {
+      const sh = getSheet_(ss, name);
+      if (sh.getLastRow() < 2) return sh;
+      const copy = sh.copyTo(ss); let nm = 'Cadangan ' + name + ' ' + stamp, k = 2;
+      while (ss.getSheetByName(nm)) nm = 'Cadangan ' + name + ' ' + stamp + ' (' + (k++) + ')';
+      copy.setName(nm); copy.setTabColor('#9e9e9e'); backups.push(nm);
+      return sh;
+    };
+    const clearAll = function (name) {
+      const sh = backup(name), last = sh.getLastRow();
+      if (last > 1) { done[name] = last - 1; sh.getRange(2, 1, last - 1, Math.max(TABLES[name].length, sh.getLastColumn())).clearContent(); } else done[name] = 0;
+    };
+    if (o.transaksi) {
+      const akun = (o.akun || []).map(String).filter(Boolean);
+      if (!akun.length) clearAll('Transaksi');
+      else {
+        const sh = backup('Transaksi'), last = sh.getLastRow(), col = TABLES.Transaksi.indexOf('akun');
+        let n = 0;
+        if (last > 1) {
+          const vals = sh.getRange(2, 1, last - 1, TABLES.Transaksi.length).getValues();
+          const keep = vals.filter(function (r) { const a = String(r[col]); if (akun.indexOf(a) >= 0) { n++; return false; } return true; });
+          sh.getRange(2, 1, last - 1, TABLES.Transaksi.length).clearContent();
+          if (keep.length) sh.getRange(2, 1, keep.length, TABLES.Transaksi.length).setValues(keep);
+        }
+        done.Transaksi = n;
+      }
+    }
+    if (o.anggaran) clearAll('Anggaran');
+    if (o.investasi) clearAll('Investasi');
+    if (o.target) clearAll('Target');
+    if (o.pengaturan) clearAll('Pengaturan');
+    return { dihapus: done, cadangan: backups };
   });
 }
 

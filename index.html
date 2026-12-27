@@ -252,6 +252,11 @@ main,#view{overflow-x:clip}
 .msg.user.has-img .cap{display:inline-block;margin-top:6px;background:var(--brand);color:var(--on-brand);padding:10px 14px;border-radius:18px;border-bottom-right-radius:6px;text-align:left}
 .chat-pending{position:absolute;left:0;right:0;bottom:100%;display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--paper);border-top:1px solid var(--line);font-size:13px;color:var(--ink-2)}
 .chat-pending[hidden]{display:none}
+label.rs-row,.field label.rs-row{display:flex;font-weight:400;margin:0;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+.rs-row input{width:20px;height:20px;margin-top:2px;flex:none;accent-color:var(--neg)}
+.rs-row .grow{flex:1;min-width:0;line-height:1.4}.rs-row .s{display:block;font-size:12.5px;color:var(--ink-2)}
+.rs-row.small{padding:8px 0 8px 12px;border-top:0}
+.rs-sub{padding:4px 0 8px 32px}
 .imp-bar{display:flex;gap:16px;margin:8px 0 4px}
 .imp-row{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
 .imp-row input[type=checkbox]{width:20px;height:20px;margin-top:2px;flex:none;accent-color:var(--brand)}
@@ -1650,13 +1655,16 @@ function settingsSheet() {
       <div class="chips" data-list="${k}">${S.set[k].map((v, i) => `<button type="button" class="chip rm" data-i="${i}" aria-label="Hapus ${esc(v)}">${esc(v)}<i aria-hidden="true">×</i></button>`).join('')}</div>
       <div class="addrow"><input class="inp" placeholder="Tambah baru" data-add="${k}" aria-label="Tambah ${l}"><button class="btn ghost" data-addbtn="${k}">Tambah</button></div></div>`).join('')}
     <p class="note">Menghapus kategori tidak menghapus transaksi lama yang memakainya.</p>
-    <div class="btns"><button class="btn ghost block" id="s-reload">Muat ulang data</button><button class="btn danger block" id="s-unlink">Keluar dari HP ini</button></div>`,
+    <div class="btns"><button class="btn ghost block" id="s-reload">Muat ulang data</button><button class="btn danger block" id="s-unlink">Keluar dari HP ini</button></div>
+    <div class="field" style="margin-top:24px"><span class="lbl">Reset data</span><p class="note" style="margin-top:0">Hapus pencatatan akun ${esc(S.userName || 'ini')} untuk mulai dari awal. Kamu bisa memilih bagian yang dihapus, dan salinan cadangan disimpan dulu di Google Sheet.</p>
+      <div class="btns" style="margin-top:8px"><button class="btn danger block" id="s-reset">Reset data…</button></div></div>`,
   root => {
     const so = $('#s-open', root); if (so) so.addEventListener('click', () => window.open(S.sheetUrl, '_blank'));
     $('#s-pay', root).addEventListener('change', e => { S.set.tanggalGajian = +e.target.value; S.month = curPeriod(); S.monthTouched = false; persist('saveSettings', { tanggalGajian: S.set.tanggalGajian }); render(); settingsSheet(); toast('Tanggal gajian disimpan'); });
     if (admin) aiSettings(root);
     const su = $('#s-users', root); if (su) su.addEventListener('click', usersSheet);
     $('#s-reload', root).addEventListener('click', () => { closeSheet(); load(); });
+    $('#s-reset', root).addEventListener('click', resetSheet);
     const sc = $('#s-copy', root); if (sc) sc.addEventListener('click', () => copyText($('#s-key', root).value, admin ? 'Kunci admin disalin' : 'Kode disalin'));
     const sp = $('#s-pw', root); if (sp) sp.addEventListener('click', async () => {
       const n = $('#s-new', root).value; if (n.length < 8) return toast('Password baru minimal 8 karakter.');
@@ -1669,6 +1677,79 @@ function settingsSheet() {
       if (rm) { const k = rm.parentElement.dataset.list; if (S.set[k].length <= 1) return toast('Sisakan minimal satu.'); S.set[k] = S.set[k].filter((_, i) => i !== +rm.dataset.i); saveList(k); return; }
       const ab = e.target.closest('[data-addbtn]');
       if (ab) { const k = ab.dataset.addbtn, inp = $(`[data-add="${k}"]`, root), v = inp.value.trim(); if (!v) return; if (S.set[k].includes(v)) return toast('Sudah ada.'); S.set[k] = S.set[k].concat(v); saveList(k); }
+    });
+  });
+}
+
+/* ---------- Reset data (per akun pengguna) ---------- */
+function resetSheet() {
+  const accs = S.set.akun.slice(); S.tx.forEach(t => { if (t.akun && !accs.includes(t.akun)) accs.push(t.akun); });
+  const nAcc = a => S.tx.filter(t => t.akun === a).length;
+  const parts = [
+    ['transaksi', 'Transaksi', `${S.tx.length} transaksi`],
+    ['anggaran', 'Anggaran', `${S.budgets.length} baris anggaran`],
+    ['investasi', 'Investasi', `${S.inv.length} investasi`],
+    ['target', 'Target tabungan', `${S.goals.length} target`],
+    ['pengaturan', 'Kategori, akun & tanggal gajian', 'kembali ke bawaan'],
+    ['chat', 'Riwayat chat asisten', 'di HP ini']
+  ];
+  openSheet('Reset data', `
+    <div class="banner" style="margin:4px 0 0">Akun: <strong>${esc(S.userName || 'Admin')}</strong>. Hanya data akun ini yang dihapus; data pengguna lain tidak tersentuh.</div>
+    <div class="field" style="margin-top:16px"><span class="lbl">Pilih yang ingin dihapus</span>
+      ${parts.map(([k, l, d]) => `<label class="rs-row"><input type="checkbox" data-part="${k}"><span class="grow"><strong>${l}</strong><span class="s">${d}</span></span></label>
+        ${k === 'transaksi' ? `<div class="rs-sub" id="rs-accs" hidden>
+          <div class="seg" data-single data-group="rsmode"><button type="button" data-v="all" aria-pressed="true">Semua akun</button><button type="button" data-v="pick" aria-pressed="false">Pilih akun</button></div>
+          <div id="rs-acclist" hidden>${accs.map(a => `<label class="rs-row small"><input type="checkbox" data-acc="${esc(a)}"><span class="grow">${esc(a)}<span class="s">${nAcc(a)} transaksi</span></span></label>`).join('')}</div></div>` : ''}`).join('')}
+    </div>
+    <div class="result" id="rs-sum" style="margin-top:12px"></div>
+    <label class="rs-row" style="margin-top:12px"><input type="checkbox" id="rs-ok"><span class="grow">Saya paham data yang dicentang akan dihapus dari aplikasi. Salinan cadangan disimpan di Google Sheet sebagai sheet “Cadangan …”.</span></label>
+    <div class="field"><label for="rs-word">Ketik <strong>RESET</strong> untuk melanjutkan</label><input class="inp" id="rs-word" autocomplete="off" autocapitalize="characters" placeholder="RESET"></div>
+    <p class="err" id="rs-err"></p>
+    <div class="btns sticky"><button class="btn danger block" id="rs-go" disabled>Reset sekarang</button></div>`,
+  root => {
+    const chk = k => { const el = $(`[data-part="${k}"]`, root); return !!(el && el.checked); };
+    const mode = () => picked(root, 'rsmode') || 'all';
+    const pickedAccs = () => $$('[data-acc]:checked', root).map(x => x.dataset.acc);
+    const summary = () => {
+      const L = [];
+      if (chk('transaksi')) {
+        if (mode() === 'pick') { const a = pickedAccs(); L.push(a.length ? `${S.tx.filter(t => a.includes(t.akun)).length} transaksi dari akun ${a.join(', ')}` : 'Transaksi: pilih minimal satu akun'); }
+        else L.push(`Semua ${S.tx.length} transaksi`);
+      }
+      parts.slice(1).forEach(([k, l, d]) => { if (chk(k)) L.push(`${l} (${d})`); });
+      return L;
+    };
+    const upd = () => {
+      $('#rs-accs', root).hidden = !chk('transaksi');
+      $('#rs-acclist', root).hidden = mode() !== 'pick';
+      const L = summary();
+      $('#rs-sum', root).innerHTML = L.length ? `<strong>Akan dihapus:</strong>${L.map(x => `<div class="kv" style="padding:4px 0"><span>${esc(x)}</span></div>`).join('')}` : '<span class="muted">Belum ada yang dipilih.</span>';
+      const accOk = !(chk('transaksi') && mode() === 'pick' && !pickedAccs().length);
+      $('#rs-go', root).disabled = !(L.length && accOk && $('#rs-ok', root).checked && $('#rs-word', root).value.trim().toUpperCase() === 'RESET');
+    };
+    root.addEventListener('change', upd); root.addEventListener('input', upd);
+    $('[data-group="rsmode"]', root).addEventListener('pick', () => setTimeout(upd));
+    upd();
+    $('#rs-go', root).addEventListener('click', async () => {
+      const btn = $('#rs-go', root), err = $('#rs-err', root); err.textContent = '';
+      const o = { konfirmasi: 'RESET', transaksi: chk('transaksi'), akun: chk('transaksi') && mode() === 'pick' ? pickedAccs() : [], anggaran: chk('anggaran'), investasi: chk('investasi'), target: chk('target'), pengaturan: chk('pengaturan') };
+      const server = o.transaksi || o.anggaran || o.investasi || o.target || o.pengaturan;
+      btn.disabled = true; btn.textContent = 'Mereset…';
+      try {
+        let r = null;
+        if (server) {
+          if (!navigator.onLine) throw new Error('Reset butuh koneksi internet.');
+          await flush();                                           // kirim dulu perubahan yang masih antre
+          if (outbox.get().length) throw new Error('Masih ada perubahan yang belum terkirim. Coba lagi setelah tersinkron.');
+          r = await api('resetData', o);
+        }
+        if (chk('chat')) { CHAT.msgs = []; saveChat(); }
+        closeSheet();
+        if (server) { LS.del('fk-cache'); S.loaded = false; await load(); }
+        else render();
+        const n = r ? Object.values(r.dihapus || {}).reduce((a, b) => a + b, 0) : 0;
+        toast(server ? `Reset selesai: ${n} baris dihapus${r.cadangan && r.cadangan.length ? ', cadangan tersimpan' : ''}` : 'Riwayat chat dihapus');
+      } catch (e) { err.textContent = e.message; btn.textContent = 'Reset sekarang'; upd(); }
     });
   });
 }
