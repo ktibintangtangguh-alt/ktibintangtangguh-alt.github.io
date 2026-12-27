@@ -762,27 +762,36 @@ const GEMINI_TOOL = {
 };
 
 function callGemini_(cfg, system, msgs, vision) {
-  const payload = JSON.stringify({
-    systemInstruction: { parts: [{ text: system }] },
-    contents: msgs.map(function (m) {
-      const parts = [{ text: m.content }];
-      if (m.images) m.images.slice().reverse().forEach(function (im) { parts.unshift({ inlineData: { mimeType: im.mime, data: im.data } }); });
-      return { role: m.role === 'assistant' ? 'model' : 'user', parts: parts };
-    }),
-    tools: [GEMINI_TOOL],
-    generationConfig: { maxOutputTokens: vision ? 8192 : 2048, temperature: vision ? 0.1 : 0.4 }
-  });
-  const send = function (model) {
-    return UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
-      method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': cfg.key }, payload: payload, muteHttpExceptions: true
+  const build = function (think) {
+    const gc = { maxOutputTokens: vision ? 8192 : 2048, temperature: vision ? 0.1 : 0.4 };
+    if (think) gc.thinkingConfig = { thinkingLevel: 'low' };   // foto: berpikir secukupnya supaya cepat
+    return JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents: msgs.map(function (m) {
+        const parts = [{ text: m.content }];
+        if (m.images) m.images.slice().reverse().forEach(function (im) { parts.unshift({ inlineData: { mimeType: im.mime, data: im.data } }); });
+        return { role: m.role === 'assistant' ? 'model' : 'user', parts: parts };
+      }),
+      tools: [GEMINI_TOOL],
+      generationConfig: gc
     });
   };
-  // coba model pilihan dulu, lalu cadangan bila penuh (503/429) atau tidak tersedia (404); maksimal 3 percobaan
+  let think = !!vision;
+  const fake = function (c, msg) { return { getResponseCode: function () { return c; }, getContentText: function () { return JSON.stringify({ error: { message: msg } }); } }; };
+  const send = function (model) {
+    try {
+      return UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+        method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': cfg.key }, payload: build(think), muteHttpExceptions: true
+      });
+    } catch (e) { return fake(504, 'Waktu habis: ' + ((e && e.message) || e)); }   // terlalu lama: coba model cadangan
+  };
+  // coba model pilihan dulu, lalu cadangan bila penuh (503/429), terlalu lama (504) atau tidak tersedia (404); maksimal 3 percobaan
   const first = vision ? cfg.geminiVisionModel : cfg.geminiModel, list = vision ? GEMINI_VISION_FALLBACKS : GEMINI_FALLBACKS;
   const models = [first].concat(list.filter(function (m) { return m !== first; })).slice(0, 3);
   let res, code, used = models[0];
   for (let i = 0; i < models.length; i++) {
     used = models[i]; res = send(used); code = res.getResponseCode();
+    if (code === 400 && think && /thinking/i.test(res.getContentText())) { think = false; res = send(used); code = res.getResponseCode(); }
     if (!(code === 404 || code === 429 || code >= 500)) break;
   }
   let j = {};
@@ -886,8 +895,10 @@ function cekModelGemini() {
   const base = 'https://generativelanguage.googleapis.com/v1beta/models';
   [GEMINI_VISION_MODEL, GEMINI_MODEL].concat(GEMINI_FALLBACKS).filter(function (m, i, a) { return a.indexOf(m) === i; }).forEach(function (m) {
     const t = Date.now();
-    const x = UrlFetchApp.fetch(base + '/' + m + ':generateContent', { method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': key }, payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Balas satu kata: oke' }] }] }), muteHttpExceptions: true });
-    Logger.log(m + ' -> ' + x.getResponseCode() + ' (' + (Date.now() - t) + ' ms)');
+    const body = { contents: [{ role: 'user', parts: [{ text: 'Balas satu kata: oke' }] }] };
+    if (m === GEMINI_VISION_MODEL) body.generationConfig = { thinkingConfig: { thinkingLevel: 'low' } };
+    const x = UrlFetchApp.fetch(base + '/' + m + ':generateContent', { method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': key }, payload: JSON.stringify(body), muteHttpExceptions: true });
+    Logger.log(m + ' -> ' + x.getResponseCode() + ' (' + (Date.now() - t) + ' ms)' + (x.getResponseCode() !== 200 ? ' ' + x.getContentText().slice(0, 160) : ''));
   });
 }
 
