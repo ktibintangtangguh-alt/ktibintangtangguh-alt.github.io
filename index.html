@@ -252,6 +252,13 @@ main,#view{overflow-x:clip}
 .msg.user.has-img .cap{display:inline-block;margin-top:6px;background:var(--brand);color:var(--on-brand);padding:10px 14px;border-radius:18px;border-bottom-right-radius:6px;text-align:left}
 .chat-pending{position:absolute;left:0;right:0;bottom:100%;display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--paper);border-top:1px solid var(--line);font-size:13px;color:var(--ink-2)}
 .chat-pending[hidden]{display:none}
+.imp-bar{display:flex;gap:16px;margin:8px 0 4px}
+.imp-row{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.imp-row input[type=checkbox]{width:20px;height:20px;margin-top:2px;flex:none;accent-color:var(--brand)}
+.imp-row .grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.imp-row .t{font-weight:600;font-size:14.5px}.imp-row .s{font-size:12.5px;color:var(--ink-2)}
+.imp-row .imp-cat{margin-top:6px;min-height:38px;padding:6px 10px;font-size:14px}
+.imp-row.saved{opacity:.55}
 .pend-thumbs{display:flex;gap:8px;flex:none;max-width:62%;overflow-x:auto;padding:6px 6px 0 0}
 .pend{position:relative;flex:none}
 .pend img{width:44px;height:44px;object-fit:cover;border-radius:8px;display:block}
@@ -1012,11 +1019,11 @@ function draftHtml(d, mi, di) {
 }
 function chatListHtml() {
   if (!CHAT.msgs.length) return `<div class="chat-empty"><div class="mark" style="width:48px;height:48px;border-radius:15px;font-size:16px;margin:0 auto 12px">AI</div>
-    <strong>Tanya, catat, atau atur anggaran</strong><p>Contoh: “beli gorengan 10rb”, “tambah anggaran kopi 300rb bulan depan”, atau kirim foto bukti transfer lewat tombol kamera.</p>
+    <strong>Tanya, catat, atau atur anggaran</strong><p>Contoh: “beli gorengan 10rb”, “tambah anggaran kopi 300rb bulan depan”, atau lampirkan foto bukti transfer / PDF mutasi BCA lewat tombol klip.</p>
     <div class="chips" style="justify-content:center;margin-top:12px">${CHAT_SUGGEST.map(q => `<button class="chip" data-ask="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>`;
   return CHAT.msgs.map((m, mi) => m.role === 'user'
     ? `<div class="msg user ${m.thumb || m.thumbs ? 'has-img' : ''}">${(m.thumbs || (m.thumb ? [m.thumb] : [])).length ? `<div class="msg-imgs ${(m.thumbs || []).length > 1 ? 'multi' : ''}">${(m.thumbs || [m.thumb]).slice(0, m.img > 6 ? 5 : 6).map(t => `<img class="msg-img" src="${esc(t)}" alt="Gambar yang dikirim">`).join('')}${m.img > 6 ? `<span class="msg-more">+${m.img - 5}</span>` : ''}</div>` : ''}${!m.img ? esc(m.content) : m.content && m.content !== IMG_DEFAULT && m.content !== IMG_DEFAULT_N ? `<span class="cap">${esc(m.content)}</span>` : ''}</div>`
-    : `<div class="msg ai ${m.err ? 'err' : ''}">${mdLite(m.content)}${(m.drafts || []).map((d, di) => draftHtml(d, mi, di)).join('')}${(() => { const ok = (m.drafts || []).filter(d => !d.saved && !similarTx(d)).length, dup = (m.drafts || []).filter(d => !d.saved && similarTx(d)).length; return ok > 1 ? `<button class="btn block" data-saveall="${mi}" style="margin-top:10px;min-height:42px;font-size:14.5px">Simpan semua (${ok})</button>${dup ? `<p class="note" style="margin-top:6px">Draf yang mirip transaksi lama tidak ikut. Simpan satu per satu bila memang berbeda.</p>` : ''}` : ''; })()}${(m.budgets || []).map((b, bi) => budgetDraftHtml(b, mi, bi)).join('')}${m.err && m.retry && mi === CHAT.msgs.length - 1 && !CHAT.busy ? `<div style="margin-top:10px"><button class="btn ghost" data-resend="${mi}" style="min-height:38px;font-size:14px">Kirim ulang</button></div>` : ''}</div>`).join('')
+    : `<div class="msg ai ${m.err ? 'err' : ''}">${mdLite(m.content)}${(m.drafts || []).map((d, di) => draftHtml(d, mi, di)).join('')}${(() => { const ok = (m.drafts || []).filter(d => !d.saved && !similarTx(d)).length, dup = (m.drafts || []).filter(d => !d.saved && similarTx(d)).length; return ok > 1 ? `<button class="btn block" data-saveall="${mi}" style="margin-top:10px;min-height:42px;font-size:14.5px">Simpan semua (${ok})</button>${dup ? `<p class="note" style="margin-top:6px">Draf yang mirip transaksi lama tidak ikut. Simpan satu per satu bila memang berbeda.</p>` : ''}` : ''; })()}${(m.budgets || []).map((b, bi) => budgetDraftHtml(b, mi, bi)).join('')}${m.imp ? (() => { const left = m.imp.items.filter(x => !x.saved).length, done = m.imp.items.length - left; return `<button class="btn block" data-imp="${mi}" style="margin-top:10px;min-height:42px;font-size:14.5px">${left ? `Periksa & simpan${done ? ` (${done} sudah tersimpan)` : ''}` : 'Semua sudah tersimpan. Lihat daftar'}</button>`; })() : ''}${m.err && m.retry && mi === CHAT.msgs.length - 1 && !CHAT.busy ? `<div style="margin-top:10px"><button class="btn ghost" data-resend="${mi}" style="min-height:38px;font-size:14px">Kirim ulang</button></div>` : ''}</div>`).join('')
     + (CHAT.busy ? `<div class="msg ai typing"><i></i><i></i><i></i></div>${CHAT.progress ? `<p class="note" style="margin:-4px 0 8px 4px">${esc(CHAT.progress)}</p>` : ''}` : '');
 }
 function viewChat() {
@@ -1028,7 +1035,7 @@ function viewChat() {
       ${CHAT.msgs.length ? '<button class="link" id="chat-clear">Hapus percakapan</button>' : ''}</div>
     ${info}<div id="chat-list">${chatListHtml()}</div>
     <form class="chat-bar" id="chat-form"><div id="chat-pending" class="chat-pending" hidden></div>
-      ${st && st.available && st.vision ? `<label class="btn ghost attach" aria-label="Kirim foto bukti transfer">${ic('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>')}<input type="file" id="chat-file" accept="image/*" multiple hidden></label>` : ''}
+      <label class="btn ghost attach" aria-label="Kirim foto bukti transfer atau PDF mutasi bank">${ic('<path d="M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/>')}<input type="file" id="chat-file" accept="image/*,application/pdf,.pdf" multiple hidden></label>
       <textarea id="chat-in" rows="1" placeholder="Tulis pesan…" aria-label="Pesan untuk asisten" maxlength="1500"></textarea>
       <button class="btn" id="chat-send" aria-label="Kirim">${ic('<path d="M5 12h14M13 6l6 6-6 6"/>')}</button></form>
     <p class="note" style="text-align:center;margin-top:8px">${st && st.provider === 'gemini' ? 'Diproses oleh Google Gemini (versi gratis): data yang dikirim bisa dipakai Google untuk pengembangan produk. ' : st && st.provider === 'claude' ? 'Diproses oleh Claude (Anthropic). ' : st && st.provider === 'deepseek' ? 'Diproses oleh DeepSeek: data yang ditanyakan dikirim ke server DeepSeek. ' : ''}${st && st.vision === 'gemini' && st.provider !== 'gemini' ? 'Foto dibaca oleh Google Gemini (versi gratis). ' : ''}Jawaban AI bisa keliru. Periksa angka penting sebelum mengambil keputusan.</p>`;
@@ -1151,6 +1158,7 @@ document.addEventListener('click', e => {
   const rs = e.target.closest('[data-resend]');
   if (rs) { const i = +rs.dataset.resend, t = CHAT.msgs[i] && CHAT.msgs[i].retry; if (!t) return; const wasImg = CHAT.msgs[i].partial || (CHAT.msgs[i - 1] && CHAT.msgs[i - 1].img), im = wasImg ? LAST_FAILED_IMGS : null; if (wasImg && !im) return toast('Pilih fotonya sekali lagi lewat tombol kamera.'); const em = CHAT.msgs[i]; if (em.partial) { if (!im) return toast('Pilih foto sisanya sekali lagi lewat tombol kamera.'); CHAT.msgs.splice(i, 1); saveChat(); LAST_FAILED_IMGS = null; return sendChat(t, im, { noUser: true, offset: em.offset }); }
     CHAT.msgs.splice(i - 1, 2); saveChat(); LAST_FAILED_IMGS = null; return sendChat(t === IMG_DEFAULT || t === IMG_DEFAULT_N ? '' : t, im); }
+  const ib = e.target.closest('[data-imp]'); if (ib) return importSheet(+ib.dataset.imp);
   const sa = e.target.closest('[data-saveall]'); if (sa) return saveAllDrafts(+sa.dataset.saveall);
   const bb = e.target.closest('[data-bud]');
   if (bb) { const b = CHAT.msgs[+bb.dataset.m] && CHAT.msgs[+bb.dataset.m].budgets[+bb.dataset.d]; if (!b) return; if (bb.dataset.bud === 'skip') { b.skipped = true; saveChat(); return refreshChat(); } return applyBudgetDraft(b); }
@@ -1169,7 +1177,11 @@ function bindChat() {
   form.addEventListener('submit', e => { e.preventDefault(); const v = inp.value, im = PENDING_IMGS.slice(); if (!v.trim() && !im.length) return; inp.value = ''; grow(); PENDING_IMGS = []; showPending(); sendChat(v, im); });
   const fileIn = $('#chat-file');
   if (fileIn) fileIn.addEventListener('change', async () => {
-    const files = Array.from(fileIn.files || []).filter(f => /^image\//.test(f.type)); fileIn.value = ''; if (!files.length) return toast('Pilih file gambar (JPG atau PNG).');
+    const picked = Array.from(fileIn.files || []); fileIn.value = '';
+    const pdf = picked.find(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+    if (pdf) return importStatement(pdf);
+    const files = picked.filter(f => /^image\//.test(f.type)); if (!files.length) return toast('Pilih foto (JPG/PNG) atau PDF mutasi bank.');
+    if (!(CHAT.status && CHAT.status.vision)) return toast(S.role === 'user' ? 'Membaca foto belum diaktifkan admin.' : 'Membaca foto butuh kunci Gemini di Pengaturan > Asisten AI.');
     const room = MAX_IMGS - PENDING_IMGS.length;
     if (room <= 0) return toast(`Maksimal ${MAX_IMGS} foto sekali kirim.`);
     if (files.length > room) toast(`Hanya ${room} foto pertama yang diambil (maksimal ${MAX_IMGS}).`);
@@ -1180,6 +1192,215 @@ function bindChat() {
   const cl = $('#chat-clear'); if (cl) confirmBtn(cl, () => { CHAT.msgs = []; saveChat(); render(); });
   if (!CHAT.status) api('aiStatus').then(st => { CHAT.status = st; if (S.tab === 'chat') render(); }).catch(() => { });
   scrollChat();
+}
+
+/* ================= Impor mutasi bank (PDF e-Statement BCA) =================
+   PDF dibaca langsung di HP dengan pdf.js: angka diambil apa adanya dari mutasi, tidak lewat AI. */
+const PDFJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  return new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = PDFJS_URL;
+    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; ok(window.pdfjsLib); };
+    s.onerror = () => no(new Error('Pembaca PDF tidak bisa dimuat. Pastikan HP tersambung ke internet.'));
+    document.head.appendChild(s);
+  });
+}
+/* Teks per baris: item pdf.js dikelompokkan menurut posisi vertikal, diurutkan dari kiri. */
+async function pdfLines(file) {
+  const lib = await loadPdfJs();
+  let doc;
+  try { doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise; }
+  catch (e) { throw new Error(/password/i.test(e && e.name || '') ? 'PDF ini terkunci kata sandi. Simpan ulang tanpa kata sandi lalu coba lagi.' : 'File PDF tidak bisa dibaca.'); }
+  const pages = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const tc = await (await doc.getPage(p)).getTextContent();
+    const rows = [];
+    tc.items.forEach(it => {
+      const str = String(it.str || '').trim(); if (!str) return;
+      const x = it.transform[4], y = it.transform[5];
+      let r = rows.find(r => Math.abs(r.y - y) < 2.5);
+      if (!r) { r = { y, items: [] }; rows.push(r); }
+      r.items.push({ x, str });
+    });
+    rows.sort((a, b) => b.y - a.y).forEach(r => r.items.sort((a, b) => a.x - b.x));
+    pages.push(rows.map(r => ({ items: r.items, text: r.items.map(i => i.str).join(' ') })));
+  }
+  return pages;
+}
+const AMT_RE = /^(\d{1,3}(?:,\d{3})*\.\d{2})(?:\s*(DB|CR))?$/;
+const BULAN_ID = { JANUARI: 1, FEBRUARI: 2, MARET: 3, APRIL: 4, MEI: 5, JUNI: 6, JULI: 7, AGUSTUS: 8, SEPTEMBER: 9, OKTOBER: 10, NOVEMBER: 11, DESEMBER: 12 };
+function parseBca(pages) {
+  const all = pages.map(p => p.map(l => l.text).join('\n')).join('\n');
+  const norm = all.replace(/\s+/g, ' ');
+  if (!/BCA|TAHAPAN|BI-FAST|TRSF E-BANKING/i.test(norm)) return null;
+  const per = norm.match(/PERIODE\s*:\s*([A-Z]+)\s+(\d{4})/i);
+  const pMonth = per ? BULAN_ID[per[1].toUpperCase()] : 0, pYear = per ? +per[2] : new Date().getFullYear();
+  const rows = []; let cur = null, sumDb = null, sumCr = null;
+  pages.forEach(lines => {
+    if (lines.some(l => /POKET|FASILITAS\s*:/i.test(l.text))) return;      // halaman kantong (Pocket) dilewati
+    cur = null;                                                               // kepala halaman (nama, alamat) bukan bagian transaksi
+    lines.forEach(l => {
+      const t = l.text;
+      const md = t.match(/MUTASI DB\s*:\s*([\d,]+\.\d{2})/i); if (md) sumDb = +md[1].replace(/,/g, '');
+      const mc = t.match(/MUTASI CR\s*:\s*([\d,]+\.\d{2})/i); if (mc) sumCr = +mc[1].replace(/,/g, '');
+      if (/Bersambung|SALDO AWAL|SALDO AKHIR|MUTASI (DB|CR)\s*:|HALAMAN|PERIODE|NO\. ?REKENING|MATA UANG|CATATAN|Apabila|Laporan Mutasi|BCA berhak|telah menyetujui|Rekening ini|^T\s?A\s?N\s?G\s?G\s?A\s?L\s+K/i.test(t)) return;
+      const first = l.items[0];
+      const dm = first && first.str.match(/^(\d{2})\/(\d{2})$/);
+      // jumlah mutasi: angka berformat 1,234.56 (boleh diikuti DB); angka kedua di baris yang sama adalah saldo
+      let amt = null, db = false;
+      l.items.forEach((it, i) => {
+        if (amt !== null) return;
+        const m = it.str.match(AMT_RE);
+        if (m) { amt = +m[1].replace(/,/g, ''); db = m[2] === 'DB' || (l.items[i + 1] && l.items[i + 1].str === 'DB'); }
+      });
+      if (dm && amt !== null) {
+        const d = +dm[1], mo = +dm[2];
+        const y = pMonth === 1 && mo === 12 ? pYear - 1 : pYear;
+        const desc = l.items.slice(1).filter(it => !AMT_RE.test(it.str) && it.str !== 'DB').map(it => it.str);
+        cur = { tanggal: `${y}-${pad(mo)}-${pad(d)}`, jenis: db ? 'Pengeluaran' : 'Pemasukan', jumlah: Math.round(amt), raw: desc };
+        rows.push(cur);
+      } else if (cur && !dm) {
+        cur.raw.push(t);
+      }
+    });
+  });
+  rows.forEach(r => { r.raw = r.raw.join(' | ').replace(/\s+/g, ' ').replace(/(\| -\s*)+/g, '| ').trim(); });
+  const out = rows.filter(r => r.jumlah > 0);
+  const tDb = out.filter(r => r.jenis === 'Pengeluaran').reduce((a, r) => a + r.jumlah, 0), tCr = out.filter(r => r.jenis === 'Pemasukan').reduce((a, r) => a + r.jumlah, 0);
+  return { rows: out, bank: 'BCA', period: per ? `${per[1][0]}${per[1].slice(1).toLowerCase()} ${pYear}` : '', check: sumDb === null ? null : Math.abs(Math.round(sumDb) - tDb) <= 1 && Math.abs(Math.round(sumCr) - tCr) <= 1, sumDb, sumCr };
+}
+const titleCase = s => String(s || '').toLowerCase().replace(/\b\w/g, c => c.toUpperCase()).trim();
+/* Ubah keterangan mutasi jadi catatan singkat + tebakan kategori */
+function describeRow(r) {
+  const s = r.raw, U = s.toUpperCase();
+  let note = '', kind = 'other';
+  const qr = s.match(/00000\.00\s*([^|]+)/);
+  if (/TRANSAKSI DEBIT/.test(U) && qr) { note = titleCase(qr[1]); kind = 'qr'; }
+  else if (/TARIKAN ATM|TARIK TUNAI/.test(U)) { note = 'Tarik tunai ATM'; kind = 'atm'; }
+  else if (/BIAYA TXN|BIAYA TRANSFER/.test(U)) { note = 'Biaya transfer'; kind = 'fee'; }
+  else if (/BIAYA ADM/.test(U)) { note = 'Biaya admin bulanan'; kind = 'fee'; }
+  else if (/BUNGA/.test(U)) { note = 'Bunga tabungan'; kind = 'interest'; }
+  else if (/SALARY|GAJI|PAYROLL/.test(U)) { note = 'Gaji' + ((s.match(/SALARY\s+([A-Z]{3}\s*\d{2})/i) || [])[1] ? ' ' + s.match(/SALARY\s+([A-Z]{3}\s*\d{2})/i)[1] : ''); kind = 'salary'; }
+  else {
+    const va = s.match(/\b\d{5}\/([A-Z][A-Z0-9 .\-]+)/);              // virtual account: 70001/GOPAY TOPUP, 12608/SHOPEE
+    const nm = s.split('|').map(x => x.trim()).filter(x => /^[A-Z][A-Z .,'\-]{2,}$/.test(x) && !/^(MYBCA|TRSF|BI-FAST|TANGGAL)/.test(x) && !/E-BANKING|BIF /.test(x)).pop();
+    if (va) { note = titleCase(va[1].replace(/^CACI-/, '')); kind = 'va'; }
+    else if (nm) { note = (r.jenis === 'Pengeluaran' ? 'Transfer ke ' : 'Dari ') + titleCase(nm); kind = 'person'; }
+    else note = titleCase(s.split('|')[0]).slice(0, 40);
+  }
+  return { note: note.replace(/\s+/g, ' ').slice(0, 60), kind };
+}
+function pickCat(cands, jenis) {
+  const list = jenis === 'Pemasukan' ? S.set.kategoriPemasukan : S.set.kategoriPengeluaran;
+  for (const c of cands) {
+    const lc = c.toLowerCase();
+    const hit = list.find(x => x.toLowerCase() === lc) || list.find(x => x.toLowerCase().includes(lc));
+    if (hit) return hit;
+  }
+  return list.find(x => /^lainnya$/i.test(x)) || list.find(x => /lainnya/i.test(x)) || list[0];
+}
+function guessCategory(r, d) {
+  const n = (d.note + ' ' + r.raw).toLowerCase();
+  if (r.jenis === 'Pemasukan') {
+    if (d.kind === 'salary') return pickCat(['Gaji'], r.jenis);
+    if (d.kind === 'interest') return pickCat(['Hasil Investasi', 'Bunga'], r.jenis);
+    return pickCat(['Lainnya'], r.jenis);
+  }
+  if (d.kind === 'atm') return pickCat(['Tarik tunai', 'Tunai'], r.jenis);
+  if (d.kind === 'fee') return pickCat(['Biaya admin', 'Biaya bank', 'Biaya', 'Tagihan & Utilitas', 'Tagihan'], r.jenis);
+  if (/indodax|bibit|ajaib|pluang|bareksa|stockbit|tokocrypto|pintu|reksa|sbn|emas|tring/.test(n)) return pickCat(['Tabungan & Investasi', 'Investasi', 'Tabungan'], r.jenis);
+  if (/gopay|shopeepay|ovo|dana|linkaja|flip|topup|top up/.test(n)) return pickCat(['Top up', 'E-Wallet', 'Dompet digital', 'Lainnya'], r.jenis);
+  if (/by\.u|telkomsel|indosat|tri |xl |smartfren|pulsa|pln|listrik|pdam|indihome|biznet|wifi|bpjs/.test(n)) return pickCat(['Tagihan & Utilitas', 'Tagihan', 'Pulsa'], r.jenis);
+  if (/shopee|tokopedia|lazada|tiktok|blibli|bukalapak/.test(n)) return pickCat(['Belanja Online', 'Belanja Pribadi', 'Belanja'], r.jenis);
+  if (/mart|indoma|idm |alfa|superindo|hypermart|giant|lotte|toko /.test(n)) return pickCat(['Belanja Harian', 'Belanja'], r.jenis);
+  if (/nasi|ayam|gepre|sate|mie|bakso|batagor|juice|jus|ice|kopi|coffee|chick|uduk|cokot|cilun|warung|resto|cafe|kantin|martabak|seblak|soto|pecel|burger|pizza|captain|ducok|bakmi|roti|teh |es |kfc|mcd|food/.test(n)) return pickCat(['Makan & Minum', 'Makan'], r.jenis);
+  if (/grab|gojek|maxim|bensin|pertamina|shell|parkir|tol|krl|mrt|transjakarta/.test(n)) return pickCat(['Transportasi'], r.jenis);
+  return pickCat(['Lainnya'], r.jenis);
+}
+function pickBankAccount(bank) {
+  const a = S.set.akun;
+  return a.find(x => new RegExp(bank, 'i').test(x)) || a.find(x => /bank|rekening|tabungan/i.test(x)) || a[0];
+}
+function findDup(r, used) {
+  const t = S.tx.find(t => !used.has(t.id) && t.jenis === r.jenis && +t.jumlah === +r.jumlah && Math.abs(dayDiff(t.tanggal || r.tanggal, r.tanggal)) <= 3);
+  if (t) used.add(t.id);   // satu transaksi lama hanya bisa jadi pasangan satu baris mutasi
+  return t;
+}
+async function importStatement(file) {
+  if (CHAT.busy) return;
+  CHAT.msgs.push({ role: 'user', content: '📄 ' + file.name, file: true });
+  CHAT.busy = true; CHAT.progress = 'Membaca PDF mutasi di HP…'; saveChat(); refreshChat();
+  let res = null, err = '';
+  try { res = parseBca(await pdfLines(file)); if (!res || !res.rows.length) err = 'Belum bisa membaca file ini. Saat ini yang didukung adalah e-Statement / mutasi rekening BCA dalam bentuk PDF (bukan foto atau hasil scan).'; }
+  catch (e) { err = e.message; }
+  CHAT.busy = false; CHAT.progress = '';
+  if (err) { CHAT.msgs.push({ role: 'assistant', content: err, err: true }); saveChat(); return refreshChat(); }
+  const acc = pickBankAccount(res.bank);
+  const used = new Set();
+  const items = res.rows.map(r => {
+    const d = describeRow(r), dup = findDup(r, used);
+    return { tanggal: r.tanggal, jenis: r.jenis, jumlah: r.jumlah, catatan: d.note, kategori: guessCategory(r, d), akun: acc, on: !dup, dup: dup ? `${dateShort(dup.tanggal)}${dup.catatan ? ', ' + dup.catatan : ''}` : '' };
+  });
+  CHAT.msgs.push({ role: 'assistant', content: statementRecap(res, items), imp: { bank: res.bank, period: res.period, items } });
+  saveChat(); refreshChat();
+}
+function statementRecap(res, items) {
+  const out = items.filter(i => i.jenis === 'Pengeluaran'), inc = items.filter(i => i.jenis === 'Pemasukan');
+  const sum = l => l.reduce((a, i) => a + i.jumlah, 0);
+  const byCat = {}; out.forEach(i => { byCat[i.kategori] = (byCat[i.kategori] || 0) + i.jumlah; });
+  const top = Object.entries(byCat).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const dups = items.filter(i => i.dup).length;
+  return [
+    `**Rekap mutasi ${res.bank}${res.period ? ' ' + res.period : ''}**: ${items.length} transaksi.`,
+    `- Pemasukan: ${rp(sum(inc))} (${inc.length} transaksi)`,
+    `- Pengeluaran: ${rp(sum(out))} (${out.length} transaksi)`,
+    `- Selisih: ${rp(sum(inc) - sum(out))}`,
+    '**Pengeluaran terbesar per kategori:**',
+    ...top.map(([k, v]) => `- ${k}: ${rp(v)}`),
+    res.check === false ? '⚠️ Total hasil baca tidak sama dengan ringkasan di PDF. Periksa daftarnya sebelum menyimpan.' : res.check ? 'Total sudah dicocokkan dengan ringkasan mutasi di PDF.' : '',
+    dups ? `${dups} transaksi sepertinya sudah tercatat, jadi tidak dicentang.` : '',
+    'Ketuk **Periksa & simpan** untuk mengecek kategorinya sebelum dimasukkan ke riwayat.'
+  ].filter(Boolean).join('\n');
+}
+function importSheet(mi) {
+  const m = CHAT.msgs[mi]; if (!m || !m.imp) return;
+  const it = m.imp.items, cats = j => (j === 'Pemasukan' ? S.set.kategoriPemasukan : S.set.kategoriPengeluaran);
+  const opts = (j, sel) => { const l = cats(j).slice(); if (sel && !l.includes(sel)) l.push(sel); return l.map(c => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join(''); };
+  openSheet(`Impor mutasi ${m.imp.bank}`, `
+    <p class="muted" style="font-size:13.5px">Hilangkan centang untuk transaksi yang tidak ingin dicatat. Kategori bisa diganti langsung.</p>
+    <div class="imp-bar"><button type="button" class="link" id="imp-all">Centang semua</button><button type="button" class="link" id="imp-none">Hapus semua centang</button></div>
+    <div class="imp-list">${it.map((x, i) => `<div class="imp-row ${x.saved ? 'saved' : ''}">
+      <input type="checkbox" data-i="${i}" ${x.on && !x.saved ? 'checked' : ''} ${x.saved ? 'disabled' : ''} aria-label="Catat ${esc(x.catatan)}">
+      <div class="grow"><div class="t">${esc(x.catatan || x.kategori)}</div><div class="s">${dateShort(x.tanggal)}${x.saved ? ', tersimpan' : ''}</div>
+        ${x.saved ? '' : `<select class="inp imp-cat" data-c="${i}" aria-label="Kategori">${opts(x.jenis, x.kategori)}</select>`}
+        ${x.dup && !x.saved ? `<div class="draft-warn" style="margin-top:6px">Mirip transaksi ${esc(x.dup)}</div>` : ''}</div>
+      <div class="num ${x.jenis === 'Pemasukan' ? 'pos' : ''}" style="font-weight:700;white-space:nowrap">${x.jenis === 'Pemasukan' ? '+' : '−'}${rp(x.jumlah)}</div></div>`).join('')}</div>
+    <div class="btns sticky"><button class="btn block" id="imp-save"></button></div>`,
+  root => {
+    const btn = $('#imp-save', root);
+    const upd = () => { const n = $$('input[data-i]:checked', root).length; btn.textContent = n ? `Simpan ${n} transaksi` : 'Pilih transaksi dulu'; btn.disabled = !n; };
+    root.addEventListener('change', e => {
+      const c = e.target.closest('[data-c]'); if (c) { it[+c.dataset.c].kategori = c.value; saveChat(); }
+      const k = e.target.closest('[data-i]'); if (k) { it[+k.dataset.i].on = k.checked; saveChat(); }
+      upd();
+    });
+    $('#imp-all', root).onclick = () => { $$('input[data-i]:not(:disabled)', root).forEach(x => { x.checked = true; it[+x.dataset.i].on = true; }); saveChat(); upd(); };
+    $('#imp-none', root).onclick = () => { $$('input[data-i]:not(:disabled)', root).forEach(x => { x.checked = false; it[+x.dataset.i].on = false; }); saveChat(); upd(); };
+    btn.onclick = () => {
+      const recs = [];
+      it.forEach(x => {
+        if (!x.on || x.saved) return;
+        const rec = { id: uid(), tanggal: x.tanggal, jenis: x.jenis, kategori: x.kategori, jumlah: x.jumlah, akun: x.akun, catatan: x.catatan, dibuat: new Date().toISOString() };
+        S.tx.push(rec); recs.push(rec); x.saved = true;
+      });
+      if (!recs.length) return;
+      for (let k = 0; k < recs.length; k += 25) persist('saveRecords', recs.slice(k, k + 25).map(rec => ({ table: 'Transaksi', rec })));
+      saveChat(); closeSheet(); render(); toast(`${recs.length} transaksi dimasukkan ke riwayat`);
+    };
+    upd();
+  });
 }
 
 /* ================= Lembar bawah (form) ================= */
