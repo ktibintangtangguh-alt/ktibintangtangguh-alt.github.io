@@ -503,9 +503,11 @@ function resetPassword(kode, newPw) {
 const AI_MODEL = 'claude-haiku-5-5';
 const GEMINI_MODEL = 'gemini-3.1-flash-lite';
 const GEMINI_FALLBACKS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-lite-latest'];
-// Model khusus membaca foto: Flash lebih teliti membaca angka & teks kecil daripada Flash-Lite. Bila penuh, turun ke Flash-Lite.
-const GEMINI_VISION_MODEL = 'gemini-3.5-flash';
-const GEMINI_VISION_FALLBACKS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'];
+// Model khusus membaca foto. 3.5 Flash-Lite: generasi baru, lebih teliti dari 3.1 dan tetap cepat di versi gratis.
+// (gemini-3.5-flash lebih pintar tapi di versi gratis bisa 30-80 detik per permintaan. Untuk mencobanya, isi
+//  Properti skrip GEMINI_VISION_MODEL = gemini-3.5-flash.)
+const GEMINI_VISION_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_VISION_FALLBACKS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
 const DEEPSEEK_MODEL = 'deepseek-flash';
 const DEEPSEEK_FALLBACKS = ['deepseek-flash', 'deepseek-chat'];
 const AI_ADMIN_LIMIT = 200;
@@ -902,3 +904,14 @@ function cekModelGemini() {
   });
 }
 
+/** Alat bantu: uji kecepatan model Flash untuk membaca foto. */
+function cekModelFoto() {
+  const key = aiCfg_().geminiKey;
+  ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash'].forEach(function (mdl) {
+    const t = Date.now();
+    let x;
+    try { x = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + mdl + ':generateContent', { method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': key }, payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Balas satu kata: oke' }] }], generationConfig: { thinkingConfig: { thinkingLevel: 'low' } } }), muteHttpExceptions: true }); }
+    catch (e) { Logger.log(mdl + ' -> error ' + e.message); return; }
+    Logger.log(mdl + ' -> ' + x.getResponseCode() + ' (' + (Date.now() - t) + ' ms) ' + (x.getResponseCode() !== 200 ? x.getContentText().slice(0, 120) : ''));
+  });
+}
