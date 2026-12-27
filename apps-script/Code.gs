@@ -1,6 +1,6 @@
 /**
  * Finansialku — perencana keuangan pribadi
- * Backend Google Apps Script (versi 9.1: banyak pengguna + asisten AI DeepSeek / Gemini gratis / Claude Haiku, baca foto bukti transfer, atur anggaran lewat chat).
+ * Backend Google Apps Script (versi 9.2: banyak pengguna + asisten AI DeepSeek / Gemini gratis / Claude Haiku, baca foto bukti transfer, atur anggaran lewat chat).
  *
  * Semua data disimpan di Google Sheet "Finansialku — Data" di Google Drive kamu.
  * Sheet dibuat otomatis saat aplikasi pertama kali dibuka.
@@ -503,6 +503,9 @@ function resetPassword(kode, newPw) {
 const AI_MODEL = 'claude-haiku-5-5';
 const GEMINI_MODEL = 'gemini-3.1-flash-lite';
 const GEMINI_FALLBACKS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-lite-latest'];
+// Model khusus membaca foto: Flash lebih teliti membaca angka & teks kecil daripada Flash-Lite. Bila penuh, turun ke Flash-Lite.
+const GEMINI_VISION_MODEL = 'gemini-3.5-flash';
+const GEMINI_VISION_FALLBACKS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'];
 const DEEPSEEK_MODEL = 'deepseek-flash';
 const DEEPSEEK_FALLBACKS = ['deepseek-flash', 'deepseek-chat'];
 const AI_ADMIN_LIMIT = 200;
@@ -515,7 +518,7 @@ const AI_SYSTEM = [
   'Bila pengguna menyebut pemasukan atau pengeluaran yang ingin dicatat (misalnya "beli gorengan 10rb"), panggil alat catat_transaksi. Pilih kategori dan akun HANYA dari daftar yang tersedia; bila akun tidak disebut, pakai akun pertama dalam daftar. Tanggal default hari ini; "kemarin" berarti hari sebelumnya. Bila jumlahnya tidak jelas, tanyakan dulu.',
   'Setelah memanggil alat, beri satu kalimat singkat bahwa draf siap dan pengguna tinggal menekan Simpan. Jangan bilang transaksi sudah tersimpan.',
   'Bila pengguna ingin menambah, mengubah, atau menghapus anggaran (batas belanja per kategori), panggil alat atur_anggaran. Kategori boleh baru (misalnya "Kopi") bila pengguna memintanya; selain itu pakai nama kategori yang sudah ada. Hapus anggaran = jumlah 0. Isi "berlaku": "setiap" bila tidak disebut periode (berlaku setiap periode mulai sekarang), "ini" untuk periode berjalan saja, "depan" untuk periode/bulan depan saja, "mulai_depan" bila pengguna bilang mulai bulan depan dan seterusnya. "Bulan depan" berarti periode gajian berikutnya. Bila pengguna menyebut "tambah X" untuk kategori yang sudah punya anggaran, tanyakan dulu apakah maksudnya dinaikkan sebesar X atau diganti menjadi X, kecuali jelas dari kalimatnya. Setelahnya beri satu kalimat bahwa rencana siap diterapkan dengan tombol Terapkan.',
-  'Bila pengguna mengirim GAMBAR bukti transfer, struk, atau nota: baca nominal transaksinya (bukan sisa saldo), tanggal transaksi, nama penerima atau toko, dan sumber dana (bank/e-wallet). Panggil catat_transaksi: Pengeluaran bila uang keluar dari pengguna, Pemasukan bila uang masuk ke pengguna. Tebak kategori dari penerima/keterangan/isi struk; bila ragu pakai "Lainnya". Pilih akun dari daftar yang paling cocok dengan sumber dana; bila tidak ada yang cocok pakai akun pertama. Catatan singkat, misalnya "Transfer ke Budi" atau "Indomaret". Biaya admin yang tertulis terpisah dicatat sebagai transaksi terpisah. Bila gambar berisi beberapa transaksi, buat beberapa draf. Bila tanggal tidak terbaca pakai hari ini. Bila gambar bukan bukti transaksi atau tidak terbaca, katakan terus terang dan jangan membuat draf.',
+  'Bila pengguna mengirim GAMBAR bukti transfer, struk, atau nota: baca nominal transaksinya (bukan sisa saldo), tanggal transaksi, nama penerima atau toko, dan sumber dana (bank/e-wallet). Baca angka dengan teliti digit demi digit: di Indonesia titik adalah pemisah ribuan (Rp 1.250.000 = 1250000) dan koma untuk sen (Rp 15.000,00 = 15000); jangan tertukar dengan nomor rekening, nomor referensi, atau jam. Panggil catat_transaksi: Pengeluaran bila uang keluar dari pengguna, Pemasukan bila uang masuk ke pengguna. Tebak kategori dari penerima/keterangan/isi struk; bila ragu pakai "Lainnya". Pilih akun dari daftar yang paling cocok dengan sumber dana; bila tidak ada yang cocok pakai akun pertama. Catatan singkat, misalnya "Transfer ke Budi" atau "Indomaret". Biaya admin yang tertulis terpisah dicatat sebagai transaksi terpisah. Bila gambar berisi beberapa transaksi, buat beberapa draf. Bila tanggal tidak terbaca pakai hari ini. Bila gambar bukan bukti transaksi atau tidak terbaca, katakan terus terang dan jangan membuat draf.',
   'Untuk saran investasi, berikan gambaran umum dan risikonya, tanpa menjanjikan hasil, dan ingatkan bahwa keputusan ada di tangan pengguna. Jangan memberi nasihat untuk aktivitas ilegal atau judi.'
 ].join('\n');
 
@@ -585,13 +588,13 @@ function aiCfg_() {
   const provider = p.getProperty('AI_PROVIDER') || (claudeKey ? 'claude' : 'gemini');
   const key = provider === 'claude' ? claudeKey : provider === 'deepseek' ? deepseekKey : geminiKey;
   return { provider: provider, key: key, claudeKey: claudeKey, geminiKey: geminiKey, deepseekKey: deepseekKey,
-    geminiModel: p.getProperty('GEMINI_MODEL') || GEMINI_MODEL, deepseekModel: p.getProperty('DEEPSEEK_MODEL') || DEEPSEEK_MODEL, mode: mode, forUsers: mode !== 'tidak', limit: Number(p.getProperty('AI_LIMIT')) || 30 };
+    geminiModel: p.getProperty('GEMINI_MODEL') || GEMINI_MODEL, geminiVisionModel: p.getProperty('GEMINI_VISION_MODEL') || GEMINI_VISION_MODEL, deepseekModel: p.getProperty('DEEPSEEK_MODEL') || DEEPSEEK_MODEL, mode: mode, forUsers: mode !== 'tidak', limit: Number(p.getProperty('AI_LIMIT')) || 30 };
 }
 
 function getAiConfig() {
   const c = aiCfg_();
   const hint = k => k ? k.slice(0, 8) + '…' + k.slice(-4) : '';
-  return { provider: c.provider, hasKey: !!c.key, keyHint: hint(c.key), claudeHint: hint(c.claudeKey), geminiHint: hint(c.geminiKey), deepseekHint: hint(c.deepseekKey), geminiModel: c.geminiModel, deepseekModel: c.deepseekModel, mode: c.mode, forUsers: c.forUsers, limit: c.limit };
+  return { provider: c.provider, hasKey: !!c.key, keyHint: hint(c.key), claudeHint: hint(c.claudeKey), geminiHint: hint(c.geminiKey), deepseekHint: hint(c.deepseekKey), geminiModel: c.geminiModel, geminiVisionModel: c.geminiVisionModel, deepseekModel: c.deepseekModel, mode: c.mode, forUsers: c.forUsers, limit: c.limit };
 }
 
 function setAiConfig(o) {
@@ -622,6 +625,10 @@ function setAiConfig(o) {
   if (o.deepseekModel !== undefined) {
     const m = String(o.deepseekModel || '').trim();
     if (!m) p.deleteProperty('DEEPSEEK_MODEL'); else if (!/^deepseek-[\w.-]+$/.test(m)) throw new Error('Nama model DeepSeek tidak valid.'); else p.setProperty('DEEPSEEK_MODEL', m);
+  }
+  if (o.geminiVisionModel !== undefined) {
+    const m = String(o.geminiVisionModel || '').trim();
+    if (!m) p.deleteProperty('GEMINI_VISION_MODEL'); else if (!/^gemini-[\w.-]+$/.test(m)) throw new Error('Nama model Gemini tidak valid.'); else p.setProperty('GEMINI_VISION_MODEL', m);
   }
   if (o.geminiModel !== undefined) {
     const m = String(o.geminiModel || '').trim();
@@ -693,7 +700,7 @@ function chat(history, context, image) {
     msgs[msgs.length - 1].images = images.map(function (im) { return { mime: String(im.mime), data: String(im.data) }; });
     if (images.length > 1) msgs[msgs.length - 1].content = '[' + images.length + ' gambar terlampir. Baca setiap gambar dan buat satu draf per transaksi; jangan menggabungkan gambar yang berbeda, dan jangan dobel bila dua gambar menunjukkan transaksi yang sama.]\n' + msgs[msgs.length - 1].content;
   }
-  const out = provider === 'gemini' ? callGemini_(cfg, system, msgs) : provider === 'deepseek' ? callDeepSeek_(cfg, system, msgs) : callClaude_(cfg, system, msgs);
+  const out = provider === 'gemini' ? callGemini_(cfg, system, msgs, images.length > 0) : provider === 'deepseek' ? callDeepSeek_(cfg, system, msgs) : callClaude_(cfg, system, msgs);
 
   const cache = CacheService.getScriptCache(), used = st.used + 1;
   cache.put(aiUsageKey_(), String(used), 21600);
@@ -714,7 +721,7 @@ function chat(history, context, image) {
   });
   if (!text && (drafts.length || budgets.length)) text = drafts.length ? 'Ini drafnya. Periksa sebentar, lalu ketuk Simpan untuk mencatat.' : 'Ini rencana anggarannya. Ketuk Terapkan bila sudah sesuai.';
   if (!text && !drafts.length && !budgets.length) text = 'Maaf, saya belum bisa menjawab. Coba ulangi dengan kalimat lain.';
-  return { text: text.trim(), drafts: drafts, budgets: budgets, used: used, limit: st.limit, via: provider };
+  return { text: text.trim(), drafts: drafts, budgets: budgets, used: used, limit: st.limit, via: provider, model: out.model || '' };
 }
 
 function callClaude_(cfg, system, msgs) {
@@ -754,7 +761,7 @@ const GEMINI_TOOL = {
   functionDeclarations: AI_TOOLS.map(function (t) { return { name: t.name, description: t.description, parameters: geminiSchema_(t.input_schema) }; })
 };
 
-function callGemini_(cfg, system, msgs) {
+function callGemini_(cfg, system, msgs, vision) {
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: system }] },
     contents: msgs.map(function (m) {
@@ -763,7 +770,7 @@ function callGemini_(cfg, system, msgs) {
       return { role: m.role === 'assistant' ? 'model' : 'user', parts: parts };
     }),
     tools: [GEMINI_TOOL],
-    generationConfig: { maxOutputTokens: 2048, temperature: 0.4 }
+    generationConfig: { maxOutputTokens: vision ? 8192 : 2048, temperature: vision ? 0.1 : 0.4 }
   });
   const send = function (model) {
     return UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
@@ -771,10 +778,11 @@ function callGemini_(cfg, system, msgs) {
     });
   };
   // coba model pilihan dulu, lalu cadangan bila penuh (503/429) atau tidak tersedia (404); maksimal 3 percobaan
-  const models = [cfg.geminiModel].concat(GEMINI_FALLBACKS.filter(function (m) { return m !== cfg.geminiModel; })).slice(0, 3);
-  let res, code;
+  const first = vision ? cfg.geminiVisionModel : cfg.geminiModel, list = vision ? GEMINI_VISION_FALLBACKS : GEMINI_FALLBACKS;
+  const models = [first].concat(list.filter(function (m) { return m !== first; })).slice(0, 3);
+  let res, code, used = models[0];
   for (let i = 0; i < models.length; i++) {
-    res = send(models[i]); code = res.getResponseCode();
+    used = models[i]; res = send(used); code = res.getResponseCode();
     if (!(code === 404 || code === 429 || code >= 500)) break;
   }
   let j = {};
@@ -797,7 +805,7 @@ function callGemini_(cfg, system, msgs) {
     if (p.text && !p.thought) text += p.text;
     if (p.functionCall) calls.push({ name: p.functionCall.name, input: p.functionCall.args || {} });
   });
-  return { text: text, calls: calls };
+  return { text: text, calls: calls, model: used };
 }
 
 /* ---------- DeepSeek (format OpenAI) ---------- */
@@ -876,7 +884,7 @@ function setUserAi(kode, izinkan) {
 function cekModelGemini() {
   const key = aiCfg_().geminiKey;
   const base = 'https://generativelanguage.googleapis.com/v1beta/models';
-  [GEMINI_MODEL].concat(GEMINI_FALLBACKS).filter(function (m, i, a) { return a.indexOf(m) === i; }).forEach(function (m) {
+  [GEMINI_VISION_MODEL, GEMINI_MODEL].concat(GEMINI_FALLBACKS).filter(function (m, i, a) { return a.indexOf(m) === i; }).forEach(function (m) {
     const t = Date.now();
     const x = UrlFetchApp.fetch(base + '/' + m + ':generateContent', { method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': key }, payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Balas satu kata: oke' }] }] }), muteHttpExceptions: true });
     Logger.log(m + ' -> ' + x.getResponseCode() + ' (' + (Date.now() - t) + ' ms)');

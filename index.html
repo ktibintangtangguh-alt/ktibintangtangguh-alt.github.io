@@ -1047,7 +1047,7 @@ async function shrinkImage(file) {
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
       return c.toDataURL('image/jpeg', q);
     };
-    const full = draw(1600, .8), thumb = draw(200, .55);
+    const full = draw(2400, .88), thumb = draw(200, .55); // resolusi penuh screenshot HP supaya angka kecil terbaca
     return { data: full.split(',')[1], mime: 'image/jpeg', thumb };
   } finally { URL.revokeObjectURL(url); }
 }
