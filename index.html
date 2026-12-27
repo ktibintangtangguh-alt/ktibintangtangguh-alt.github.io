@@ -156,6 +156,10 @@ button.row:active{background:var(--hl)}
 .cat + .cat{border-top:1px solid var(--line)}
 .cat .l{display:flex;justify-content:space-between;gap:10px;font-size:14px}
 .cat .l b{font-weight:600}
+/* teks panjang (nama kategori, catatan, nomor referensi) dipatahkan, angka tetap utuh: jangan sampai halaman melebar */
+.cat .l b,.mrow .top-l .t,.top-l .t,.row .grow,.row .t,.row .s,.kv > span:first-child,.draft-top .grow,.msg{min-width:0;overflow-wrap:anywhere}
+.cat .l .num,.top-l > .num,.top-l > .badge,.mrow .top-l .badge,.kv > strong{flex:none;white-space:nowrap}
+main,#view{overflow-x:clip}
 .cat .bar{height:8px;margin-top:6px;border-radius:0 4px 4px 0;background:var(--s2);min-width:4px}
 
 /* ---------- tombol & form ---------- */
