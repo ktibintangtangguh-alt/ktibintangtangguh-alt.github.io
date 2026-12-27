@@ -244,6 +244,7 @@ button.row:active{background:var(--hl)}
 .msg.user.has-img{text-align:right}
 .msg-imgs.multi{display:grid;grid-template-columns:repeat(3,72px);gap:4px;justify-content:end}
 .msg-imgs.multi .msg-img{width:72px;height:96px;max-width:none}
+.msg-more{width:72px;height:96px;border-radius:12px;display:grid;place-items:center;background:var(--track);color:var(--ink-2);font-weight:700;font-size:18px}
 .msg.user.has-img .cap{display:inline-block;margin-top:6px;background:var(--brand);color:var(--on-brand);padding:10px 14px;border-radius:18px;border-bottom-right-radius:6px;text-align:left}
 .chat-pending{position:absolute;left:0;right:0;bottom:100%;display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--paper);border-top:1px solid var(--line);font-size:13px;color:var(--ink-2)}
 .chat-pending[hidden]{display:none}
@@ -1010,9 +1011,9 @@ function chatListHtml() {
     <strong>Tanya, catat, atau atur anggaran</strong><p>Contoh: “beli gorengan 10rb”, “tambah anggaran kopi 300rb bulan depan”, atau kirim foto bukti transfer lewat tombol kamera.</p>
     <div class="chips" style="justify-content:center;margin-top:12px">${CHAT_SUGGEST.map(q => `<button class="chip" data-ask="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>`;
   return CHAT.msgs.map((m, mi) => m.role === 'user'
-    ? `<div class="msg user ${m.thumb || m.thumbs ? 'has-img' : ''}">${(m.thumbs || (m.thumb ? [m.thumb] : [])).length ? `<div class="msg-imgs ${(m.thumbs || []).length > 1 ? 'multi' : ''}">${(m.thumbs || [m.thumb]).map(t => `<img class="msg-img" src="${esc(t)}" alt="Gambar yang dikirim">`).join('')}</div>` : ''}${!m.img ? esc(m.content) : m.content && m.content !== IMG_DEFAULT && m.content !== IMG_DEFAULT_N ? `<span class="cap">${esc(m.content)}</span>` : ''}</div>`
+    ? `<div class="msg user ${m.thumb || m.thumbs ? 'has-img' : ''}">${(m.thumbs || (m.thumb ? [m.thumb] : [])).length ? `<div class="msg-imgs ${(m.thumbs || []).length > 1 ? 'multi' : ''}">${(m.thumbs || [m.thumb]).slice(0, m.img > 6 ? 5 : 6).map(t => `<img class="msg-img" src="${esc(t)}" alt="Gambar yang dikirim">`).join('')}${m.img > 6 ? `<span class="msg-more">+${m.img - 5}</span>` : ''}</div>` : ''}${!m.img ? esc(m.content) : m.content && m.content !== IMG_DEFAULT && m.content !== IMG_DEFAULT_N ? `<span class="cap">${esc(m.content)}</span>` : ''}</div>`
     : `<div class="msg ai ${m.err ? 'err' : ''}">${mdLite(m.content)}${(m.drafts || []).map((d, di) => draftHtml(d, mi, di)).join('')}${(() => { const ok = (m.drafts || []).filter(d => !d.saved && !similarTx(d)).length, dup = (m.drafts || []).filter(d => !d.saved && similarTx(d)).length; return ok > 1 ? `<button class="btn block" data-saveall="${mi}" style="margin-top:10px;min-height:42px;font-size:14.5px">Simpan semua (${ok})</button>${dup ? `<p class="note" style="margin-top:6px">Draf yang mirip transaksi lama tidak ikut. Simpan satu per satu bila memang berbeda.</p>` : ''}` : ''; })()}${(m.budgets || []).map((b, bi) => budgetDraftHtml(b, mi, bi)).join('')}${m.err && m.retry && mi === CHAT.msgs.length - 1 && !CHAT.busy ? `<div style="margin-top:10px"><button class="btn ghost" data-resend="${mi}" style="min-height:38px;font-size:14px">Kirim ulang</button></div>` : ''}</div>`).join('')
-    + (CHAT.busy ? '<div class="msg ai typing"><i></i><i></i><i></i></div>' : '');
+    + (CHAT.busy ? `<div class="msg ai typing"><i></i><i></i><i></i></div>${CHAT.progress ? `<p class="note" style="margin:-4px 0 8px 4px">${esc(CHAT.progress)}</p>` : ''}` : '');
 }
 function viewChat() {
   const st = CHAT.status;
@@ -1029,8 +1030,8 @@ function viewChat() {
     <p class="note" style="text-align:center;margin-top:8px">${st && st.provider === 'gemini' ? 'Diproses oleh Google Gemini (versi gratis): data yang dikirim bisa dipakai Google untuk pengembangan produk. ' : st && st.provider === 'claude' ? 'Diproses oleh Claude (Anthropic). ' : st && st.provider === 'deepseek' ? 'Diproses oleh DeepSeek: data yang ditanyakan dikirim ke server DeepSeek. ' : ''}${st && st.vision === 'gemini' && st.provider !== 'gemini' ? 'Foto dibaca oleh Google Gemini (versi gratis). ' : ''}Jawaban AI bisa keliru. Periksa angka penting sebelum mengambil keputusan.</p>`;
 }
 function scrollChat() { requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight)); }
-function refreshChat() { const l = $('#chat-list'); if (l) l.innerHTML = chatListHtml(); const q = $('#chat-quota'); if (q && CHAT.status && CHAT.status.available) q.textContent = ` ${Math.max(0, CHAT.status.limit - CHAT.status.used)} pesan lagi hari ini`; scrollChat(); }
-const MAX_IMGS = 5;
+function refreshChat() { if (S.tab === 'chat' && !!CHAT.msgs.length !== !!$('#chat-clear') && !($('#chat-in') && $('#chat-in').value)) return render(); const l = $('#chat-list'); if (l) l.innerHTML = chatListHtml(); const q = $('#chat-quota'); if (q && CHAT.status && CHAT.status.available) q.textContent = ` ${Math.max(0, CHAT.status.limit - CHAT.status.used)} pesan lagi hari ini`; scrollChat(); }
+const MAX_IMGS = 20;
 let PENDING_IMGS = [], LAST_FAILED_IMGS = null; // [{ data, mime, thumb }] menunggu dikirim
 async function shrinkImage(file) {
   const url = URL.createObjectURL(file);
@@ -1042,7 +1043,7 @@ async function shrinkImage(file) {
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
       return c.toDataURL('image/jpeg', q);
     };
-    const full = draw(1800, .82), thumb = draw(320, .6);
+    const full = draw(1600, .8), thumb = draw(200, .55);
     return { data: full.split(',')[1], mime: 'image/jpeg', thumb };
   } finally { URL.revokeObjectURL(url); }
 }
@@ -1056,13 +1057,28 @@ function showPending() {
   const un = $('#chat-unpick'); if (un) un.onclick = () => { PENDING_IMGS = []; showPending(); };
   $$('[data-unpick]', box).forEach(b => b.onclick = () => { PENDING_IMGS.splice(+b.dataset.unpick, 1); showPending(); });
 }
-async function sendChat(text, images) {
+const BATCH = 5; // server membaca maksimal 5 foto per permintaan
+const sameDraft = (a, b) => a.jenis === b.jenis && +a.jumlah === +b.jumlah && (a.tanggal || '') === (b.tanggal || '') && String(a.catatan || '').toLowerCase() === String(b.catatan || '').toLowerCase();
+async function callChat(history, img) {
+  try { return await api('chat', history, aiContext(), img); }
+  catch (e1) {
+    if (e1.offline || e1.auth || !/menghubungi/.test(e1.message)) throw e1;
+    await new Promise(res => setTimeout(res, 2500));          // sambungan putus: coba sekali lagi
+    return await api('chat', history, aiContext(), img);
+  }
+}
+async function sendChat(text, images, opt) {
+  opt = opt || {};
   images = images && images.length ? images : null;
   text = String(text || '').trim(); if ((!text && !images) || CHAT.busy) return;
   if (!navigator.onLine) return toast('Asisten butuh koneksi internet.');
   if (images && !text) text = images.length > 1 ? IMG_DEFAULT_N : IMG_DEFAULT;
-  const um = { role: 'user', content: text }; if (images) { um.img = images.length; um.thumbs = images.map(x => x.thumb); }
-  CHAT.msgs.push(um); CHAT.busy = true; saveChat(); refreshChat();
+  if (!opt.noUser) {
+    const um = { role: 'user', content: text };
+    if (images) { um.img = images.length; um.thumbs = images.slice(0, 6).map(x => x.thumb); }
+    CHAT.msgs.push(um);
+  }
+  CHAT.busy = true; CHAT.progress = ''; saveChat(); refreshChat();
   const note = m => {
     const p = [];
     if ((m.drafts || []).length) p.push('Draf transaksi: ' + m.drafts.map(d => `${d.jenis} ${d.kategori} ${d.jumlah}${d.saved ? ' (sudah disimpan)' : ''}`).join('; '));
@@ -1070,23 +1086,36 @@ async function sendChat(text, images) {
     return (m.img ? `[mengirim ${m.img > 1 ? m.img + ' ' : ''}gambar] ` : '') + m.content + (p.length ? '\n[' + p.join(' | ') + ']' : '');
   };
   const history = CHAT.msgs.filter(m => !m.err).slice(-12).map(m => ({ role: m.role, content: note(m) }));
-  const img = images ? images.map(x => ({ data: x.data, mime: x.mime })) : null;
-  try {
-    let r;
-    try { r = await api('chat', history, aiContext(), img); }
-    catch (e1) {
-      if (e1.offline || e1.auth || !/menghubungi/.test(e1.message)) throw e1;
-      await new Promise(res => setTimeout(res, 2500));          // sambungan putus: coba sekali lagi
-      r = await api('chat', history, aiContext(), img);
+  if (opt.noUser) history.push({ role: 'user', content: `[mengirim ${images ? images.length : 0} gambar sisanya] ${text}` });
+  const groups = [];
+  if (images) for (let k = 0; k < images.length; k += BATCH) groups.push(images.slice(k, k + BATCH)); else groups.push(null);
+  const total = images ? images.length : 0, drafts = [], budgets = [], texts = [];
+  for (let g = 0; g < groups.length; g++) {
+    const grp = groups[g], from = g * BATCH + (opt.offset || 0) + 1, to = from + (grp ? grp.length : 0) - 1, all = total + (opt.offset || 0);
+    if (groups.length > 1 || opt.offset) { CHAT.progress = `Membaca foto ${from}–${to} dari ${all}…`; refreshChat(); }
+    const h = history.slice();
+    if (groups.length > 1) h[h.length - 1] = { role: 'user', content: h[h.length - 1].content + `\n(Ini foto ${from}–${to} dari ${all}. Buat draf hanya untuk foto-foto ini.)` };
+    try {
+      const r = await callChat(h, grp ? grp.map(x => ({ data: x.data, mime: x.mime })) : null);
+      (r.drafts || []).forEach(d => { if (!drafts.some(x => sameDraft(x, d))) drafts.push(d); });
+      (r.budgets || []).forEach(b => budgets.push(b));
+      if (r.text) texts.push(r.text);
+      if (CHAT.status) { CHAT.status.used = r.used; CHAT.status.limit = r.limit; }
+    } catch (e) {
+      const msg = /menghubungi/.test(e.message) ? 'Sambungan ke server terputus sebelum asisten selesai menjawab.' : e.message;
+      if (drafts.length || budgets.length) CHAT.msgs.push({ role: 'assistant', content: `Sudah terbaca foto 1–${from - 1}.`, drafts, budgets });
+      const rest = images ? images.slice(g * BATCH) : null;
+      CHAT.msgs.push({ role: 'assistant', content: msg + (rest && g > 0 ? ` Foto ${from}–${all} belum terbaca.` : '') + ' Ketuk Kirim ulang untuk mencoba lagi.', err: true, retry: text, partial: g > 0, offset: g > 0 ? g * BATCH + (opt.offset || 0) : (opt.offset || 0) });
+      if (rest) LAST_FAILED_IMGS = rest;
+      CHAT.busy = false; CHAT.progress = ''; saveChat(); if (S.tab === 'chat') refreshChat();
+      return;
     }
-    CHAT.msgs.push({ role: 'assistant', content: r.text || '…', drafts: r.drafts || [], budgets: r.budgets || [] });
-    if (CHAT.status) { CHAT.status.used = r.used; CHAT.status.limit = r.limit; }
-  } catch (e) {
-    const msg = /menghubungi/.test(e.message) ? 'Sambungan ke server terputus sebelum asisten selesai menjawab. Ketuk Kirim ulang untuk mencoba lagi.' : e.message;
-    CHAT.msgs.push({ role: 'assistant', content: msg, err: true, retry: text });
-    if (images) LAST_FAILED_IMGS = images;
   }
-  CHAT.busy = false; saveChat(); if (S.tab === 'chat') refreshChat();
+  const content = groups.length > 1
+    ? (drafts.length ? `Dari ${total} foto, ada **${drafts.length} transaksi** yang terbaca, total ${rp(drafts.reduce((x, d) => x + (d.jenis === 'Pemasukan' ? 0 : +d.jumlah), 0))} pengeluaran. Periksa sebentar, lalu ketuk **Simpan semua** di bawah atau simpan satu per satu.` : texts[texts.length - 1] || 'Tidak ada transaksi yang terbaca dari foto-foto ini.')
+    : texts[0] || '…';
+  CHAT.msgs.push({ role: 'assistant', content, drafts, budgets });
+  CHAT.busy = false; CHAT.progress = ''; saveChat(); if (S.tab === 'chat') refreshChat();
 }
 function applyBudgetDraft(b) {
   if (b.applied) return;
@@ -1116,7 +1145,8 @@ document.addEventListener('click', e => {
   if (S.tab !== 'chat' || !e.target.closest('#view')) return;
     const q = e.target.closest('[data-ask]'); if (q) return sendChat(q.dataset.ask);
   const rs = e.target.closest('[data-resend]');
-  if (rs) { const i = +rs.dataset.resend, t = CHAT.msgs[i] && CHAT.msgs[i].retry; if (!t) return; const wasImg = CHAT.msgs[i - 1] && CHAT.msgs[i - 1].img, im = wasImg ? LAST_FAILED_IMGS : null; if (wasImg && !im) return toast('Pilih fotonya sekali lagi lewat tombol kamera.'); CHAT.msgs.splice(i - 1, 2); saveChat(); LAST_FAILED_IMGS = null; return sendChat(t === IMG_DEFAULT || t === IMG_DEFAULT_N ? '' : t, im); }
+  if (rs) { const i = +rs.dataset.resend, t = CHAT.msgs[i] && CHAT.msgs[i].retry; if (!t) return; const wasImg = CHAT.msgs[i].partial || (CHAT.msgs[i - 1] && CHAT.msgs[i - 1].img), im = wasImg ? LAST_FAILED_IMGS : null; if (wasImg && !im) return toast('Pilih fotonya sekali lagi lewat tombol kamera.'); const em = CHAT.msgs[i]; if (em.partial) { if (!im) return toast('Pilih foto sisanya sekali lagi lewat tombol kamera.'); CHAT.msgs.splice(i, 1); saveChat(); LAST_FAILED_IMGS = null; return sendChat(t, im, { noUser: true, offset: em.offset }); }
+    CHAT.msgs.splice(i - 1, 2); saveChat(); LAST_FAILED_IMGS = null; return sendChat(t === IMG_DEFAULT || t === IMG_DEFAULT_N ? '' : t, im); }
   const sa = e.target.closest('[data-saveall]'); if (sa) return saveAllDrafts(+sa.dataset.saveall);
   const bb = e.target.closest('[data-bud]');
   if (bb) { const b = CHAT.msgs[+bb.dataset.m] && CHAT.msgs[+bb.dataset.m].budgets[+bb.dataset.d]; if (!b) return; if (bb.dataset.bud === 'skip') { b.skipped = true; saveChat(); return refreshChat(); } return applyBudgetDraft(b); }
