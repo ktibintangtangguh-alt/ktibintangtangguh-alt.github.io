@@ -1,6 +1,6 @@
 /**
  * Finansialku — perencana keuangan pribadi
- * Backend Google Apps Script (versi 7.3: banyak pengguna + asisten AI Gemini gratis / Claude Haiku).
+ * Backend Google Apps Script (versi 8: banyak pengguna + asisten AI DeepSeek / Gemini gratis / Claude Haiku).
  *
  * Semua data disimpan di Google Sheet "Finansialku — Data" di Google Drive kamu.
  * Sheet dibuat otomatis saat aplikasi pertama kali dibuka.
@@ -494,6 +494,8 @@ function resetPassword(kode, newPw) {
 const AI_MODEL = 'claude-haiku-5-5';
 const GEMINI_MODEL = 'gemini-3.1-flash-lite';
 const GEMINI_FALLBACKS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-lite-latest'];
+const DEEPSEEK_MODEL = 'deepseek-flash';
+const DEEPSEEK_FALLBACKS = ['deepseek-flash', 'deepseek-chat'];
 const AI_ADMIN_LIMIT = 200;
 
 const AI_SYSTEM = [
@@ -535,16 +537,17 @@ const AI_TOOL = {
 function aiCfg_() {
   const p = PropertiesService.getScriptProperties();
   const mode = p.getProperty('AI_MODE') || (p.getProperty('AI_USERS') === 'tidak' ? 'tidak' : 'semua'); // semua | pilihan | tidak
-  const claudeKey = p.getProperty('AI_KEY') || '', geminiKey = p.getProperty('GEMINI_KEY') || '';
+  const claudeKey = p.getProperty('AI_KEY') || '', geminiKey = p.getProperty('GEMINI_KEY') || '', deepseekKey = p.getProperty('DEEPSEEK_KEY') || '';
   const provider = p.getProperty('AI_PROVIDER') || (claudeKey ? 'claude' : 'gemini');
-  return { provider: provider, key: provider === 'claude' ? claudeKey : geminiKey, claudeKey: claudeKey, geminiKey: geminiKey,
-    geminiModel: p.getProperty('GEMINI_MODEL') || GEMINI_MODEL, mode: mode, forUsers: mode !== 'tidak', limit: Number(p.getProperty('AI_LIMIT')) || 30 };
+  const key = provider === 'claude' ? claudeKey : provider === 'deepseek' ? deepseekKey : geminiKey;
+  return { provider: provider, key: key, claudeKey: claudeKey, geminiKey: geminiKey, deepseekKey: deepseekKey,
+    geminiModel: p.getProperty('GEMINI_MODEL') || GEMINI_MODEL, deepseekModel: p.getProperty('DEEPSEEK_MODEL') || DEEPSEEK_MODEL, mode: mode, forUsers: mode !== 'tidak', limit: Number(p.getProperty('AI_LIMIT')) || 30 };
 }
 
 function getAiConfig() {
   const c = aiCfg_();
   const hint = k => k ? k.slice(0, 8) + '…' + k.slice(-4) : '';
-  return { provider: c.provider, hasKey: !!c.key, keyHint: hint(c.key), claudeHint: hint(c.claudeKey), geminiHint: hint(c.geminiKey), geminiModel: c.geminiModel, mode: c.mode, forUsers: c.forUsers, limit: c.limit };
+  return { provider: c.provider, hasKey: !!c.key, keyHint: hint(c.key), claudeHint: hint(c.claudeKey), geminiHint: hint(c.geminiKey), deepseekHint: hint(c.deepseekKey), geminiModel: c.geminiModel, deepseekModel: c.deepseekModel, mode: c.mode, forUsers: c.forUsers, limit: c.limit };
 }
 
 function setAiConfig(o) {
@@ -557,7 +560,7 @@ function setAiConfig(o) {
     else p.setProperty('AI_KEY', k);
   }
   if (o.provider !== undefined) {
-    if (['claude', 'gemini'].indexOf(o.provider) < 0) throw new Error('Penyedia AI tidak dikenal.');
+    if (['claude', 'gemini', 'deepseek'].indexOf(o.provider) < 0) throw new Error('Penyedia AI tidak dikenal.');
     p.setProperty('AI_PROVIDER', o.provider);
   }
   if (o.geminiKey !== undefined) {
@@ -565,6 +568,16 @@ function setAiConfig(o) {
     if (!g) p.deleteProperty('GEMINI_KEY');
     else if (!/^(AIza[\w-]{20,}|AQ\.[\w.-]{20,})$/.test(g)) throw new Error('Kunci Gemini diawali "AQ." atau "AIza". Salin ulang dengan tombol Copy key di Google AI Studio.');
     else p.setProperty('GEMINI_KEY', g);
+  }
+  if (o.deepseekKey !== undefined) {
+    const d = String(o.deepseekKey || '').trim();
+    if (!d) p.deleteProperty('DEEPSEEK_KEY');
+    else if (!/^sk-[\w-]{16,}$/.test(d)) throw new Error('Kunci DeepSeek biasanya diawali "sk-". Salin ulang dari platform.deepseek.com > API keys.');
+    else p.setProperty('DEEPSEEK_KEY', d);
+  }
+  if (o.deepseekModel !== undefined) {
+    const m = String(o.deepseekModel || '').trim();
+    if (!m) p.deleteProperty('DEEPSEEK_MODEL'); else if (!/^deepseek-[\w.-]+$/.test(m)) throw new Error('Nama model DeepSeek tidak valid.'); else p.setProperty('DEEPSEEK_MODEL', m);
   }
   if (o.geminiModel !== undefined) {
     const m = String(o.geminiModel || '').trim();
@@ -615,7 +628,7 @@ function chat(history, context) {
 
   const system = AI_SYSTEM + '\n\n=== DATA PENGGUNA ===\n' + String(context || '').slice(0, 12000);
   const cfg = aiCfg_();
-  const out = cfg.provider === 'gemini' ? callGemini_(cfg, system, msgs) : callClaude_(cfg, system, msgs);
+  const out = cfg.provider === 'gemini' ? callGemini_(cfg, system, msgs) : cfg.provider === 'deepseek' ? callDeepSeek_(cfg, system, msgs) : callClaude_(cfg, system, msgs);
 
   const cache = CacheService.getScriptCache(), used = st.used + 1;
   cache.put(aiUsageKey_(), String(used), 21600);
@@ -730,6 +743,62 @@ function callGemini_(cfg, system, msgs) {
     if (p.functionCall && p.functionCall.name === 'catat_transaksi') calls.push(p.functionCall.args || {});
   });
   return { text: text, calls: calls };
+}
+
+/* ---------- DeepSeek (format OpenAI) ---------- */
+function callDeepSeek_(cfg, system, msgs) {
+  const payload = function (model) {
+    return JSON.stringify({
+      model: model,
+      messages: [{ role: 'system', content: system }].concat(msgs.map(function (m) { return { role: m.role, content: m.content }; })),
+      tools: [{ type: 'function', function: { name: AI_TOOL.name, description: AI_TOOL.description, parameters: AI_TOOL.input_schema } }],
+      max_tokens: 1024,
+      temperature: 0.4,
+      stream: false
+    });
+  };
+  const send = function (model) {
+    return UrlFetchApp.fetch('https://api.deepseek.com/chat/completions', {
+      method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + cfg.key }, payload: payload(model), muteHttpExceptions: true
+    });
+  };
+  const models = [cfg.deepseekModel].concat(DEEPSEEK_FALLBACKS.filter(function (m) { return m !== cfg.deepseekModel; })).slice(0, 2);
+  let res, code, j = {};
+  for (let i = 0; i < models.length; i++) {
+    res = send(models[i]); code = res.getResponseCode();
+    try { j = JSON.parse(res.getContentText()); } catch (e) { j = {}; }
+    const msg = String((j.error && j.error.message) || '');
+    const modelProblem = (code === 400 || code === 404) && /model/i.test(msg);
+    if (!(modelProblem || code === 503 || code >= 500)) break;   // model tidak dikenal / server sibuk: coba cadangan
+  }
+  if (code !== 200) {
+    const msg = String((j.error && j.error.message) || '');
+    if (code === 401) throw new Error('Kunci DeepSeek ditolak. Periksa kunci di Pengaturan > Asisten AI.');
+    if (code === 402 || /insufficient balance/i.test(msg)) throw new Error('Saldo DeepSeek habis. Isi ulang di platform.deepseek.com.');
+    if (code === 429) throw new Error('DeepSeek sedang menerima terlalu banyak permintaan. Coba lagi sebentar.');
+    if (code === 422) throw new Error('Permintaan ditolak DeepSeek (422): ' + msg.slice(0, 160));
+    if (code >= 500) throw new Error('Server DeepSeek sedang sibuk (' + code + '). Coba lagi beberapa saat.');
+    throw new Error('Asisten gagal menjawab (' + code + '): ' + msg.slice(0, 200));
+  }
+  const m = ((j.choices || [])[0] || {}).message || {};
+  const calls = [];
+  (m.tool_calls || []).forEach(function (tc) {
+    if (!tc.function || tc.function.name !== 'catat_transaksi') return;
+    let args = tc.function.arguments;
+    if (typeof args === 'string') { try { args = JSON.parse(args); } catch (e) { args = {}; } }
+    calls.push(args || {});
+  });
+  return { text: String(m.content || ''), calls: calls };
+}
+
+/** Alat bantu: jalankan dari editor untuk menguji kunci & model DeepSeek. */
+function cekDeepSeek() {
+  const cfg = aiCfg_();
+  [cfg.deepseekModel].concat(DEEPSEEK_FALLBACKS).filter(function (m, i, a) { return a.indexOf(m) === i; }).forEach(function (model) {
+    const t = Date.now();
+    const x = UrlFetchApp.fetch('https://api.deepseek.com/chat/completions', { method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + cfg.deepseekKey }, payload: JSON.stringify({ model: model, messages: [{ role: 'user', content: 'Balas satu kata: oke' }], max_tokens: 10 }), muteHttpExceptions: true });
+    Logger.log(model + ' -> ' + x.getResponseCode() + ' (' + (Date.now() - t) + ' ms) ' + x.getContentText().slice(0, 160));
+  });
 }
 
 /** Jalankan sekali dari editor (pilih fungsi ini, lalu Jalankan) untuk memberi izin menghubungi layanan AI. */
