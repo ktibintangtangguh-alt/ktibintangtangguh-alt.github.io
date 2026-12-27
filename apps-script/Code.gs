@@ -1,6 +1,6 @@
 /**
  * Finansialku — perencana keuangan pribadi
- * Backend Google Apps Script (versi 9: banyak pengguna + asisten AI DeepSeek / Gemini gratis / Claude Haiku, baca foto bukti transfer, atur anggaran lewat chat).
+ * Backend Google Apps Script (versi 9.1: banyak pengguna + asisten AI DeepSeek / Gemini gratis / Claude Haiku, baca foto bukti transfer, atur anggaran lewat chat).
  *
  * Semua data disimpan di Google Sheet "Finansialku — Data" di Google Drive kamu.
  * Sheet dibuat otomatis saat aplikasi pertama kali dibuka.
@@ -654,7 +654,8 @@ function aiStatus() {
   };
 }
 
-const MAX_IMAGE_CHARS = 4500000; // ~3,3 MB gambar
+const MAX_IMAGE_CHARS = 4500000; // ~3,3 MB per gambar
+const MAX_IMAGES = 5, MAX_IMAGES_CHARS = 12000000; // maksimal 5 gambar, total ~9 MB
 
 function chat(history, context, image) {
   const st = aiStatus();
@@ -675,14 +676,22 @@ function chat(history, context, image) {
 
   const system = AI_SYSTEM + '\n\n=== DATA PENGGUNA ===\n' + String(context || '').slice(0, 12000);
   let cfg = aiCfg_(), provider = cfg.provider;
-  if (image) {
-    const mime = String(image.mime || ''), data = String(image.data || '');
-    if (!/^image\/(jpeg|png|webp)$/.test(mime) || !/^[A-Za-z0-9+/=]+$/.test(data.slice(0, 200))) throw new Error('Format gambar tidak didukung. Pakai JPG atau PNG.');
-    if (data.length > MAX_IMAGE_CHARS) throw new Error('Gambar terlalu besar. Coba potong atau kirim screenshot biasa.');
+  const images = (Array.isArray(image) ? image : image ? [image] : []).filter(Boolean);
+  if (images.length) {
+    if (images.length > MAX_IMAGES) throw new Error('Maksimal ' + MAX_IMAGES + ' gambar sekali kirim.');
+    let total = 0;
+    images.forEach(function (im) {
+      const mime = String(im.mime || ''), data = String(im.data || '');
+      if (!/^image\/(jpeg|png|webp)$/.test(mime) || !/^[A-Za-z0-9+/=]+$/.test(data.slice(0, 200))) throw new Error('Format gambar tidak didukung. Pakai JPG atau PNG.');
+      if (data.length > MAX_IMAGE_CHARS) throw new Error('Gambar terlalu besar. Coba potong atau kirim screenshot biasa.');
+      total += data.length;
+    });
+    if (total > MAX_IMAGES_CHARS) throw new Error('Total ukuran gambar terlalu besar. Kirim lebih sedikit gambar sekaligus.');
     if (!st.vision) throw new Error('Membaca gambar butuh kunci Gemini (gratis). Admin bisa memasangnya di Pengaturan > Asisten AI > Gemini.');
     provider = st.vision;                       // DeepSeek belum bisa membaca gambar: gambar dibaca oleh Gemini atau Claude
     cfg = Object.assign({}, cfg, { key: provider === 'claude' ? cfg.claudeKey : cfg.geminiKey });
-    msgs[msgs.length - 1].image = { mime: mime, data: data };
+    msgs[msgs.length - 1].images = images.map(function (im) { return { mime: String(im.mime), data: String(im.data) }; });
+    if (images.length > 1) msgs[msgs.length - 1].content = '[' + images.length + ' gambar terlampir. Baca setiap gambar dan buat satu draf per transaksi; jangan menggabungkan gambar yang berbeda, dan jangan dobel bila dua gambar menunjukkan transaksi yang sama.]\n' + msgs[msgs.length - 1].content;
   }
   const out = provider === 'gemini' ? callGemini_(cfg, system, msgs) : provider === 'deepseek' ? callDeepSeek_(cfg, system, msgs) : callClaude_(cfg, system, msgs);
 
@@ -713,10 +722,10 @@ function callClaude_(cfg, system, msgs) {
     method: 'post',
     contentType: 'application/json',
     headers: { 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01' },
-    payload: JSON.stringify({ model: AI_MODEL, max_tokens: 1024, system: system, tools: AI_TOOLS,
+    payload: JSON.stringify({ model: AI_MODEL, max_tokens: 2048, system: system, tools: AI_TOOLS,
       messages: msgs.map(function (m) {
-        if (!m.image) return { role: m.role, content: m.content };
-        return { role: m.role, content: [{ type: 'image', source: { type: 'base64', media_type: m.image.mime, data: m.image.data } }, { type: 'text', text: m.content }] };
+        if (!m.images) return { role: m.role, content: m.content };
+        return { role: m.role, content: m.images.map(function (im) { return { type: 'image', source: { type: 'base64', media_type: im.mime, data: im.data } }; }).concat([{ type: 'text', text: m.content }]) };
       }) }),
     muteHttpExceptions: true
   });
@@ -750,7 +759,7 @@ function callGemini_(cfg, system, msgs) {
     systemInstruction: { parts: [{ text: system }] },
     contents: msgs.map(function (m) {
       const parts = [{ text: m.content }];
-      if (m.image) parts.unshift({ inlineData: { mimeType: m.image.mime, data: m.image.data } });
+      if (m.images) m.images.slice().reverse().forEach(function (im) { parts.unshift({ inlineData: { mimeType: im.mime, data: im.data } }); });
       return { role: m.role === 'assistant' ? 'model' : 'user', parts: parts };
     }),
     tools: [GEMINI_TOOL],
