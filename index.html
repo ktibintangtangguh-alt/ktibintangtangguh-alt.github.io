@@ -1026,7 +1026,7 @@ function draftHtml(d, mi, di) {
 }
 function chatListHtml() {
   if (!CHAT.msgs.length) return `<div class="chat-empty"><div class="mark" style="width:48px;height:48px;border-radius:15px;font-size:16px;margin:0 auto 12px">AI</div>
-    <strong>Tanya, catat, atau atur anggaran</strong><p>Contoh: “beli gorengan 10rb”, “tambah anggaran kopi 300rb bulan depan”, atau lampirkan foto bukti transfer / PDF mutasi BCA lewat tombol klip.</p>
+    <strong>Tanya, catat, atau atur anggaran</strong><p>Contoh: “beli gorengan 10rb”, “tambah anggaran kopi 300rb bulan depan”, atau lampirkan foto bukti transfer / PDF mutasi bank (BCA, Jago, BNI, BRI) lewat tombol klip.</p>
     <div class="chips" style="justify-content:center;margin-top:12px">${CHAT_SUGGEST.map(q => `<button class="chip" data-ask="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>`;
   return CHAT.msgs.map((m, mi) => m.role === 'user'
     ? `<div class="msg user ${m.thumb || m.thumbs ? 'has-img' : ''}">${(m.thumbs || (m.thumb ? [m.thumb] : [])).length ? `<div class="msg-imgs ${(m.thumbs || []).length > 1 ? 'multi' : ''}">${(m.thumbs || [m.thumb]).slice(0, m.img > 6 ? 5 : 6).map(t => `<img class="msg-img" src="${esc(t)}" alt="Gambar yang dikirim">`).join('')}${m.img > 6 ? `<span class="msg-more">+${m.img - 5}</span>` : ''}</div>` : ''}${!m.img ? esc(m.content) : m.content && m.content !== IMG_DEFAULT && m.content !== IMG_DEFAULT_N ? `<span class="cap">${esc(m.content)}</span>` : ''}</div>`
@@ -1229,10 +1229,12 @@ async function pdfLines(file) {
       const x = it.transform[4], y = it.transform[5];
       let r = rows.find(r => Math.abs(r.y - y) < 2.5);
       if (!r) { r = { y, items: [] }; rows.push(r); }
-      r.items.push({ x, str });
+      r.items.push({ x, str, w: it.width || 0 });
     });
     rows.sort((a, b) => b.y - a.y).forEach(r => r.items.sort((a, b) => a.x - b.x));
-    pages.push(rows.map(r => ({ items: r.items, text: r.items.map(i => i.str).join(' ') })));
+    pages.push(rows.map(r => ({ items: r.items, text: r.items.map(i => i.str).join(' '),
+      // versi berkolom untuk AI: jarak lebar antar teks ditandai " | "
+      cols: r.items.map((i, k) => { if (!k) return i.str; const p = r.items[k - 1], gap = i.x - (p.x + (p.w || p.str.length * 4.5)); return (gap > 6 ? ' | ' : gap > 1 ? ' ' : '') + i.str; }).join('') })));
   }
   return pages;
 }
@@ -1327,8 +1329,38 @@ function guessCategory(r, d) {
   return pickCat(['Lainnya'], r.jenis);
 }
 function pickBankAccount(bank) {
-  const a = S.set.akun;
-  return a.find(x => new RegExp(bank, 'i').test(x)) || a.find(x => /bank|rekening|tabungan/i.test(x)) || a[0];
+  const a = S.set.akun, key = String(bank || '').replace(/^bank\s+/i, '').replace(/[^\w ]/g, '').trim();
+  return (key && a.find(x => new RegExp('\\b' + key + '\\b', 'i').test(x))) || a.find(x => /bank|rekening|tabungan/i.test(x)) || a[0];
+}
+/* Bank selain BCA (Jago, BNI, BRI, dll.): teks PDF dibaca di HP, lalu dirapikan Asisten AI per 1–2 halaman */
+const BANK_NAMES = [[/\bJAGO\b/i, 'Bank Jago'], [/\bBNI\b|Bank Negara Indonesia/i, 'BNI'], [/\bBRI\b|Bank Rakyat Indonesia|BRImo/i, 'BRI'], [/MANDIRI|Livin/i, 'Mandiri'], [/SeaBank/i, 'SeaBank'], [/\bBSI\b|Syariah Indonesia/i, 'BSI'], [/CIMB/i, 'CIMB Niaga'], [/Permata/i, 'Permata'], [/\bBTN\b/i, 'BTN'], [/Danamon/i, 'Danamon'], [/blu\b|BCA Digital/i, 'blu'], [/Jenius|BTPN/i, 'Jenius']];
+async function aiStatement(pages, onProgress) {
+  const texts = pages.map(p => p.map(l => l.cols).join('\n'));
+  const all = texts.join('\n');
+  const bankGuess = (BANK_NAMES.find(([re]) => re.test(all.slice(0, 4000))) || [null, ''])[1];
+  const chunks = []; let cur = '', from = 1;
+  texts.forEach((t, i) => {
+    if (cur && (cur.length + t.length > 7000 || (i + 1) - from >= 2)) { chunks.push({ text: cur, from, to: i }); cur = ''; from = i + 1; }
+    cur += (cur ? '\n' : '') + `--- Halaman ${i + 1} ---\n` + t;
+  });
+  if (cur) chunks.push({ text: cur, from, to: texts.length });
+  const kepala = texts[0].split('\n').slice(0, 30).join('\n');
+  const rows = []; let bank = bankGuess, periode = '', awal = null, akhir = null, failed = '';
+  for (let k = 0; k < chunks.length; k++) {
+    const c = chunks[k];
+    onProgress(`Membaca halaman ${c.from}${c.to > c.from ? '–' + c.to : ''} dari ${texts.length}…`);
+    try {
+      const r = await api('bacaMutasi', c.text, { keluar: S.set.kategoriPengeluaran, masuk: S.set.kategoriPemasukan, kepala: k ? kepala : '', bagian: `${k + 1}/${chunks.length}` });
+      if (r.bank && !bank) bank = r.bank; if (r.periode && !periode) periode = r.periode;
+      if (r.saldo_awal !== null && awal === null) awal = r.saldo_awal; if (r.saldo_akhir !== null) akhir = r.saldo_akhir;
+      (r.transaksi || []).forEach(t => rows.push(t));
+      if (CHAT.status) { CHAT.status.used = r.used; CHAT.status.limit = r.limit; }
+    } catch (e) { failed = `Halaman ${c.from}–${texts.length} gagal dibaca: ${e.message}`; break; }
+  }
+  if (!rows.length && failed) throw new Error(failed.replace(/^Halaman [\d–]+ gagal dibaca: /, ''));
+  const inc = rows.filter(r => r.jenis === 'Pemasukan').reduce((a, r) => a + r.jumlah, 0), out = rows.filter(r => r.jenis === 'Pengeluaran').reduce((a, r) => a + r.jumlah, 0);
+  const check = awal !== null && akhir !== null && !failed ? Math.abs(Math.round(awal + inc - out) - Math.round(akhir)) <= 1 : null;
+  return { rows, bank: bank || 'Bank', period: periode, check, failed, ai: true, awal, akhir };
 }
 function findDup(r, used) {
   const t = S.tx.find(t => !used.has(t.id) && t.jenis === r.jenis && +t.jumlah === +r.jumlah && Math.abs(dayDiff(t.tanggal || r.tanggal, r.tanggal)) <= 3);
@@ -1340,15 +1372,28 @@ async function importStatement(file) {
   CHAT.msgs.push({ role: 'user', content: '📄 ' + file.name, file: true });
   CHAT.busy = true; CHAT.progress = 'Membaca PDF mutasi di HP…'; saveChat(); refreshChat();
   let res = null, err = '';
-  try { res = parseBca(await pdfLines(file)); if (!res || !res.rows.length) err = 'Belum bisa membaca file ini. Saat ini yang didukung adalah e-Statement / mutasi rekening BCA dalam bentuk PDF (bukan foto atau hasil scan).'; }
-  catch (e) { err = e.message; }
+  try {
+    const pages = await pdfLines(file);
+    res = parseBca(pages);
+    if (!res || !res.rows.length) {
+      const words = pages.reduce((a, p) => a + p.reduce((b, l) => b + l.text.length, 0), 0);
+      if (words < 80) err = 'PDF ini tidak berisi teks (sepertinya hasil scan atau foto). Kirim halamannya sebagai foto lewat tombol klip.';
+      else if (!(CHAT.status && CHAT.status.available)) err = S.role === 'user' ? 'Mutasi bank ini dibaca dengan bantuan Asisten AI, yang belum diaktifkan admin untukmu. Saat ini yang bisa dibaca tanpa AI hanya PDF mutasi BCA.' : 'Mutasi bank ini dibaca dengan bantuan Asisten AI. Pasang dulu kunci AI di Pengaturan > Asisten AI. Tanpa AI, yang bisa dibaca hanya PDF mutasi BCA.';
+      else res = await aiStatement(pages, t => { CHAT.progress = t; refreshChat(); });
+    }
+  } catch (e) { err = e.message; }
   CHAT.busy = false; CHAT.progress = '';
   if (err) { CHAT.msgs.push({ role: 'assistant', content: err, err: true }); saveChat(); return refreshChat(); }
   const acc = pickBankAccount(res.bank);
   const used = new Set();
   const items = res.rows.map(r => {
-    const d = describeRow(r), dup = findDup(r, used);
-    return { tanggal: r.tanggal, jenis: r.jenis, jumlah: r.jumlah, catatan: d.note, kategori: guessCategory(r, d), akun: acc, on: !dup, dup: dup ? `${dateShort(dup.tanggal)}${dup.catatan ? ', ' + dup.catatan : ''}` : '' };
+    let note, kat;
+    if (res.ai) {
+      const list = r.jenis === 'Pemasukan' ? S.set.kategoriPemasukan : S.set.kategoriPengeluaran;
+      note = r.catatan || ''; kat = list.includes(r.kategori) ? r.kategori : guessCategory({ jenis: r.jenis, raw: note }, { note, kind: /gaji|salary|payroll/i.test(note) ? 'salary' : /tarik tunai|atm/i.test(note) ? 'atm' : /biaya|admin/i.test(note) ? 'fee' : 'other' });
+    } else { const d = describeRow(r); note = d.note; kat = guessCategory(r, d); }
+    const dup = findDup(r, used);
+    return { tanggal: r.tanggal, jenis: r.jenis, jumlah: r.jumlah, catatan: note, kategori: kat, akun: acc, on: !dup, dup: dup ? `${dateShort(dup.tanggal)}${dup.catatan ? ', ' + dup.catatan : ''}` : '' };
   });
   CHAT.msgs.push({ role: 'assistant', content: statementRecap(res, items), imp: { bank: res.bank, period: res.period, items } });
   saveChat(); refreshChat();
@@ -1366,7 +1411,9 @@ function statementRecap(res, items) {
     `- Selisih: ${rp(sum(inc) - sum(out))}`,
     '**Pengeluaran terbesar per kategori:**',
     ...top.map(([k, v]) => `- ${k}: ${rp(v)}`),
-    res.check === false ? '⚠️ Total hasil baca tidak sama dengan ringkasan di PDF. Periksa daftarnya sebelum menyimpan.' : res.check ? 'Total sudah dicocokkan dengan ringkasan mutasi di PDF.' : '',
+    res.failed ? '⚠️ ' + res.failed + '. Ketuk lampirkan PDF lagi untuk mencoba ulang.' : '',
+    res.ai ? (res.check === true ? 'Dibaca dengan bantuan Asisten AI. Saldo awal + pemasukan − pengeluaran sudah cocok dengan saldo akhir di PDF.' : res.check === false ? `⚠️ Dibaca dengan bantuan Asisten AI, tetapi hitungannya tidak cocok dengan saldo akhir di PDF (selisih ${rp(Math.abs(res.awal + sum(inc) - sum(out) - res.akhir))}). Periksa daftarnya dengan teliti sebelum menyimpan.` : 'Dibaca dengan bantuan Asisten AI. Periksa nominalnya sebelum menyimpan.')
+      : res.check === false ? '⚠️ Total hasil baca tidak sama dengan ringkasan di PDF. Periksa daftarnya sebelum menyimpan.' : res.check ? 'Total sudah dicocokkan dengan ringkasan mutasi di PDF.' : '',
     dups ? `${dups} transaksi sepertinya sudah tercatat, jadi tidak dicentang.` : '',
     'Ketuk **Periksa & simpan** untuk mengecek kategorinya sebelum dimasukkan ke riwayat.'
   ].filter(Boolean).join('\n');

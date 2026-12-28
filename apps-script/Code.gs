@@ -1,6 +1,6 @@
 /**
  * Finansialku — perencana keuangan pribadi
- * Backend Google Apps Script (versi 9.3: banyak pengguna + asisten AI DeepSeek / Gemini gratis / Claude Haiku, baca foto bukti transfer, atur anggaran lewat chat).
+ * Backend Google Apps Script (versi 9.4: banyak pengguna + asisten AI DeepSeek / Gemini gratis / Claude Haiku, baca foto bukti transfer, atur anggaran lewat chat).
  *
  * Semua data disimpan di Google Sheet "Finansialku — Data" di Google Drive kamu.
  * Sheet dibuat otomatis saat aplikasi pertama kali dibuka.
@@ -55,7 +55,7 @@ function doPost(e) {
     const ctx = auth_(key);
     if (!ctx) return json_({ ok: false, auth: true, error: 'Kode akses salah atau sudah dinonaktifkan. Minta kode baru ke admin.' });
     CTX = ctx;
-    const userFns = { getAllData: getAllData, saveRecord: saveRecord, saveRecords: saveRecords, deleteRecord: deleteRecord, saveBudgets: saveBudgets, saveSettings: saveSettings, resetData: resetData, changePassword: changePassword, chat: chat, aiStatus: aiStatus };
+    const userFns = { getAllData: getAllData, saveRecord: saveRecord, saveRecords: saveRecords, deleteRecord: deleteRecord, saveBudgets: saveBudgets, saveSettings: saveSettings, resetData: resetData, bacaMutasi: bacaMutasi, changePassword: changePassword, chat: chat, aiStatus: aiStatus };
     const adminFns = { listUsers: listUsers, addUser: addUser, setUserActive: setUserActive, resetUserCode: resetUserCode, renameUser: renameUser, userSummary: userSummary, approveUser: approveUser, rejectUser: rejectUser, resetPassword: resetPassword, getAiConfig: getAiConfig, setAiConfig: setAiConfig, setUserAi: setUserAi };
     const fn = userFns[req.fn] || (ctx.role === 'admin' ? adminFns[req.fn] : null);
     if (!fn) return json_({ ok: false, error: 'Fungsi tidak dikenal atau khusus admin: ' + req.fn });
@@ -773,12 +773,86 @@ function chat(history, context, image) {
   return { text: text.trim(), drafts: drafts, budgets: budgets, used: used, limit: st.limit, via: provider, model: out.model || '' };
 }
 
-function callClaude_(cfg, system, msgs) {
+/* ---------- Baca mutasi bank dari teks PDF (Jago, BNI, BRI, bank lain) ----------
+   Teks PDF diambil di HP; di sini AI hanya merapikannya menjadi daftar transaksi. */
+const MUTASI_TOOL = {
+  name: 'catat_mutasi',
+  description: 'Daftar semua transaksi dari potongan mutasi rekening bank.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      bank: { type: 'string', description: 'Nama bank, mis. Bank Jago, BNI, BRI' },
+      periode: { type: 'string', description: 'Periode mutasi bila tertulis, mis. 01/11/2026 - 30/11/2026' },
+      saldo_awal: { type: 'number', description: 'Saldo awal periode bila tertulis di potongan ini, selain itu kosongkan' },
+      saldo_akhir: { type: 'number', description: 'Saldo akhir periode bila tertulis di potongan ini, selain itu kosongkan' },
+      transaksi: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            tanggal: { type: 'string', description: 'YYYY-MM-DD' },
+            jenis: { type: 'string', enum: ['Pemasukan', 'Pengeluaran'], description: 'Pemasukan = uang masuk/kredit/CR; Pengeluaran = uang keluar/debit/DB' },
+            jumlah: { type: 'number', description: 'Nominal mutasi dalam rupiah (bukan saldo)' },
+            catatan: { type: 'string', description: 'Keterangan singkat, mis. "Transfer ke Budi", "QRIS Indomaret", "Gaji"' },
+            kategori: { type: 'string', description: 'Salah satu kategori dari daftar yang diberikan' }
+          },
+          required: ['tanggal', 'jenis', 'jumlah']
+        }
+      }
+    },
+    required: ['transaksi']
+  }
+};
+const MUTASI_SYSTEM = [
+  'Kamu membaca teks mutasi/rekening koran bank Indonesia (Bank Jago, BNI, BRI, atau bank lain) yang diambil dari PDF. Kolom dipisahkan tanda " | ".',
+  'Panggil alat catat_mutasi SATU kali berisi SEMUA transaksi di potongan teks ini, urut sesuai teks. Jangan melewatkan baris, jangan mengarang, jangan menggabungkan.',
+  'Abaikan baris saldo awal/akhir, total, ringkasan, judul kolom, dan iklan; tetapi isi saldo_awal / saldo_akhir bila tertulis.',
+  'Tentukan jenis dari kolom Debit/Kredit, tanda DB/CR/D/K, tanda minus, atau kata seperti "Uang Keluar"/"Uang Masuk". Bila ada kolom saldo berjalan, pastikan arah perubahan saldo cocok dengan jenis.',
+  'Angka: format Indonesia memakai titik ribuan dan koma desimal (1.250.000,00 = 1250000); format lain memakai koma ribuan dan titik desimal (1,250,000.00 = 1250000). Bulatkan ke rupiah. Jangan tertukar dengan saldo, nomor rekening, atau nomor referensi.',
+  'Tanggal ditulis YYYY-MM-DD; bila tahun tidak tertulis pada baris, ambil dari periode atau kepala dokumen.',
+  'Catatan dibuat singkat dan mudah dipahami dari keterangan transaksi. Kategori dipilih dari daftar yang diberikan; bila ragu pakai "Lainnya".'
+].join('\n');
+function bacaMutasi(text, info) {
+  const st = aiStatus();
+  if (!st.available) throw new Error(st.reason === 'nokey' ? 'Membaca mutasi bank ini butuh Asisten AI. Admin perlu memasang kunci API di Pengaturan > Asisten AI.' : 'Kamu belum mendapat akses asisten AI dari admin.');
+  if (st.used >= st.limit) throw new Error('Batas harian asisten tercapai (' + st.limit + ' pesan). Coba lagi besok.');
+  text = String(text || '').slice(0, 30000);
+  if (text.replace(/\s/g, '').length < 40) throw new Error('Teks PDF kosong. Mungkin PDF ini hasil scan/foto; kirim sebagai foto lewat tombol klip.');
+  info = info || {};
+  const cats = 'Kategori pengeluaran: ' + (info.keluar || []).join(', ') + '\nKategori pemasukan: ' + (info.masuk || []).join(', ');
+  const head = info.kepala ? '\n\nKepala dokumen (halaman pertama, untuk konteks bank/periode/tahun):\n' + String(info.kepala).slice(0, 2500) : '';
+  const cfg = aiCfg_(), provider = cfg.provider;
+  const msgs = [{ role: 'user', content: cats + head + '\n\nPotongan mutasi (' + (info.bagian || '1/1') + '):\n' + text }];
+  const opt = { tools: [MUTASI_TOOL], force: 'catat_mutasi', maxTokens: 8000, temperature: 0 };
+  const out = provider === 'gemini' ? callGemini_(cfg, MUTASI_SYSTEM, msgs, false, opt) : provider === 'deepseek' ? callDeepSeek_(cfg, MUTASI_SYSTEM, msgs, opt) : callClaude_(cfg, MUTASI_SYSTEM, msgs, opt);
+  const cache = CacheService.getScriptCache(), used = st.used + 1;
+  cache.put(aiUsageKey_(), String(used), 6 * 3600);
+  let res = { bank: '', periode: '', saldo_awal: null, saldo_akhir: null, transaksi: [] };
+  out.calls.forEach(function (c) {
+    if (c.name !== 'catat_mutasi') return;
+    const x = c.input || {};
+    if (x.bank) res.bank = String(x.bank).slice(0, 40);
+    if (x.periode) res.periode = String(x.periode).slice(0, 60);
+    if (isFinite(Number(x.saldo_awal)) && x.saldo_awal !== null && x.saldo_awal !== '') res.saldo_awal = Number(x.saldo_awal);
+    if (isFinite(Number(x.saldo_akhir)) && x.saldo_akhir !== null && x.saldo_akhir !== '') res.saldo_akhir = Number(x.saldo_akhir);
+    (x.transaksi || []).forEach(function (t) {
+      const jumlah = Math.round(Math.abs(Number(t.jumlah) || 0));
+      const tanggal = String(t.tanggal || '');
+      if (!jumlah || !/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) return;
+      res.transaksi.push({ tanggal: tanggal, jenis: t.jenis === 'Pemasukan' ? 'Pemasukan' : 'Pengeluaran', jumlah: jumlah, catatan: String(t.catatan || '').slice(0, 80), kategori: String(t.kategori || '').slice(0, 40) });
+    });
+  });
+  res.used = used; res.limit = st.limit; res.via = provider;
+  return res;
+}
+
+function callClaude_(cfg, system, msgs, opt) {
+  opt = opt || {};
   const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
     method: 'post',
     contentType: 'application/json',
     headers: { 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01' },
-    payload: JSON.stringify({ model: AI_MODEL, max_tokens: 2048, system: system, tools: AI_TOOLS,
+    payload: JSON.stringify({ model: AI_MODEL, max_tokens: opt.maxTokens || 2048, system: system, tools: opt.tools || AI_TOOLS, tool_choice: opt.force ? { type: 'tool', name: opt.force } : undefined, temperature: opt.temperature,
       messages: msgs.map(function (m) {
         if (!m.images) return { role: m.role, content: m.content };
         return { role: m.role, content: m.images.map(function (im) { return { type: 'image', source: { type: 'base64', media_type: im.mime, data: im.data } }; }).concat([{ type: 'text', text: m.content }]) };
@@ -810,9 +884,10 @@ const GEMINI_TOOL = {
   functionDeclarations: AI_TOOLS.map(function (t) { return { name: t.name, description: t.description, parameters: geminiSchema_(t.input_schema) }; })
 };
 
-function callGemini_(cfg, system, msgs, vision) {
+function callGemini_(cfg, system, msgs, vision, opt) {
+  opt = opt || {};
   const build = function (think) {
-    const gc = { maxOutputTokens: vision ? 8192 : 2048, temperature: vision ? 0.1 : 0.4 };
+    const gc = { maxOutputTokens: opt.maxTokens || (vision ? 8192 : 2048), temperature: opt.temperature !== undefined ? opt.temperature : vision ? 0.1 : 0.4 };
     if (think) gc.thinkingConfig = { thinkingLevel: 'low' };   // foto: berpikir secukupnya supaya cepat
     return JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
@@ -821,7 +896,8 @@ function callGemini_(cfg, system, msgs, vision) {
         if (m.images) m.images.slice().reverse().forEach(function (im) { parts.unshift({ inlineData: { mimeType: im.mime, data: im.data } }); });
         return { role: m.role === 'assistant' ? 'model' : 'user', parts: parts };
       }),
-      tools: [GEMINI_TOOL],
+      tools: opt.tools ? [{ functionDeclarations: opt.tools.map(function (t) { return { name: t.name, description: t.description, parameters: geminiSchema_(t.input_schema) }; }) }] : [GEMINI_TOOL],
+      toolConfig: opt.force ? { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: [opt.force] } } : undefined,
       generationConfig: gc
     });
   };
@@ -867,14 +943,16 @@ function callGemini_(cfg, system, msgs, vision) {
 }
 
 /* ---------- DeepSeek (format OpenAI) ---------- */
-function callDeepSeek_(cfg, system, msgs) {
+function callDeepSeek_(cfg, system, msgs, opt) {
+  opt = opt || {};
   const payload = function (model) {
     return JSON.stringify({
       model: model,
       messages: [{ role: 'system', content: system }].concat(msgs.map(function (m) { return { role: m.role, content: m.content }; })),
-      tools: AI_TOOLS.map(function (t) { return { type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } }; }),
-      max_tokens: 1024,
-      temperature: 0.4,
+      tools: (opt.tools || AI_TOOLS).map(function (t) { return { type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } }; }),
+      tool_choice: opt.force ? { type: 'function', function: { name: opt.force } } : undefined,
+      max_tokens: opt.maxTokens || 1024,
+      temperature: opt.temperature !== undefined ? opt.temperature : 0.4,
       stream: false
     });
   };
