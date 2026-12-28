@@ -1048,7 +1048,18 @@ function viewChat() {
     <p class="note" style="text-align:center;margin-top:8px">${st && st.provider === 'gemini' ? 'Diproses oleh Google Gemini (versi gratis): data yang dikirim bisa dipakai Google untuk pengembangan produk. ' : st && st.provider === 'claude' ? 'Diproses oleh Claude (Anthropic). ' : st && st.provider === 'deepseek' ? 'Diproses oleh DeepSeek: data yang ditanyakan dikirim ke server DeepSeek. ' : ''}${st && st.vision === 'gemini' && st.provider !== 'gemini' ? 'Foto dibaca oleh Google Gemini (versi gratis). ' : ''}Jawaban AI bisa keliru. Periksa angka penting sebelum mengambil keputusan.</p>`;
 }
 function scrollChat() { requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight)); }
-function refreshChat() { if (S.tab === 'chat' && !!CHAT.msgs.length !== !!$('#chat-clear') && !($('#chat-in') && $('#chat-in').value)) return render(); const l = $('#chat-list'); if (l) l.innerHTML = chatListHtml(); const q = $('#chat-quota'); if (q && CHAT.status && CHAT.status.available) q.textContent = ` ${Math.max(0, CHAT.status.limit - CHAT.status.used)} pesan lagi hari ini`; scrollChat(); }
+/* Gulir ke bawah hanya bila ada pesan baru / asisten sedang mengetik; menekan Simpan/Terapkan tidak memindahkan layar */
+let CHAT_SEEN = { n: -1, busy: false, progress: '' };
+function refreshChat() {
+  if (S.tab === 'chat' && !!CHAT.msgs.length !== !!$('#chat-clear') && !($('#chat-in') && $('#chat-in').value)) { CHAT.keepScroll = null; return render(); }
+  const y = window.scrollY, grew = CHAT.msgs.length !== CHAT_SEEN.n || CHAT.busy !== CHAT_SEEN.busy || (CHAT.busy && CHAT.progress !== CHAT_SEEN.progress);
+  CHAT_SEEN = { n: CHAT.msgs.length, busy: CHAT.busy, progress: CHAT.progress };
+  const l = $('#chat-list'); if (l) l.innerHTML = chatListHtml();
+  const q = $('#chat-quota'); if (q && CHAT.status && CHAT.status.available) q.textContent = ` ${Math.max(0, CHAT.status.limit - CHAT.status.used)} pesan lagi hari ini`;
+  if (grew) scrollChat(); else window.scrollTo(0, y);
+}
+/* Teks yang sedang diketik disimpan, supaya tidak hilang saat pindah tab */
+const chatDraft = { get: () => LS.get('fk-chatdraft', ''), set: v => { try { v ? LS.set('fk-chatdraft', v) : LS.del('fk-chatdraft'); } catch (e) { } } };
 const MAX_IMGS = 20;
 let PENDING_IMGS = [], LAST_FAILED_IMGS = null; // [{ data, mime, thumb }] menunggu dikirim
 async function shrinkImage(file) {
@@ -1179,9 +1190,10 @@ document.addEventListener('click', e => {
 function bindChat() {
   const inp = $('#chat-in'), form = $('#chat-form');
   const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(120, inp.scrollHeight) + 'px'; };
-  inp.addEventListener('input', grow);
+  inp.value = chatDraft.get() || ''; if (inp.value) grow();
+  inp.addEventListener('input', () => { grow(); chatDraft.set(inp.value); });
   inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !/Android|iPhone/i.test(navigator.userAgent)) { e.preventDefault(); form.requestSubmit(); } });
-  form.addEventListener('submit', e => { e.preventDefault(); const v = inp.value, im = PENDING_IMGS.slice(); if (!v.trim() && !im.length) return; inp.value = ''; grow(); PENDING_IMGS = []; showPending(); sendChat(v, im); });
+  form.addEventListener('submit', e => { e.preventDefault(); const v = inp.value, im = PENDING_IMGS.slice(); if (!v.trim() && !im.length) return; inp.value = ''; chatDraft.set(''); grow(); PENDING_IMGS = []; showPending(); sendChat(v, im); });
   const fileIn = $('#chat-file');
   if (fileIn) fileIn.addEventListener('change', async () => {
     const picked = Array.from(fileIn.files || []); fileIn.value = '';
@@ -1197,8 +1209,9 @@ function bindChat() {
   });
   showPending();
   const cl = $('#chat-clear'); if (cl) confirmBtn(cl, () => { CHAT.msgs = []; saveChat(); render(); });
-  if (!CHAT.status) api('aiStatus').then(st => { CHAT.status = st; if (S.tab === 'chat') render(); }).catch(() => { });
-  scrollChat();
+  if (!CHAT.status) api('aiStatus').then(st => { CHAT.status = st; if (S.tab === 'chat') { CHAT.keepScroll = window.scrollY; render(); } }).catch(() => { });
+  CHAT_SEEN = { n: CHAT.msgs.length, busy: CHAT.busy, progress: CHAT.progress };
+  if (CHAT.keepScroll != null) { const y = CHAT.keepScroll; CHAT.keepScroll = null; requestAnimationFrame(() => window.scrollTo(0, y)); } else scrollChat();
 }
 
 /* ================= Impor mutasi bank (PDF e-Statement BCA) =================
@@ -1451,7 +1464,7 @@ function importSheet(mi) {
       });
       if (!recs.length) return;
       for (let k = 0; k < recs.length; k += 25) persist('saveRecords', recs.slice(k, k + 25).map(rec => ({ table: 'Transaksi', rec })));
-      saveChat(); closeSheet(); render(); toast(`${recs.length} transaksi dimasukkan ke riwayat`);
+      saveChat(); closeSheet(); CHAT.keepScroll = window.scrollY; render(); toast(`${recs.length} transaksi dimasukkan ke riwayat`);
     };
     upd();
   });
